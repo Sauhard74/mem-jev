@@ -131,6 +131,7 @@ memJev exposes Connect/Protobuf services with JSON-compatible HTTP endpoints.
 | --- | --- | --- |
 | `RetrievalService` | `Retrieve` | Find an eligible advisory plan for a task. |
 | `RetrievalService` | `ExplainRetrieval` | Inspect candidates, gates, scores, and provenance. |
+| `ProcedureService` | `DescribeProcedures` | Read up to 10 of the caller's own procedures: lifecycle, plan steps, outcome counts, provenance. |
 | `IngestService` | `IngestTrace` | Record the ordered events from an agent run. |
 | `OutcomeService` | `RecordOutcome` | Attach independently verified evidence to a trace. |
 | `HealthService` | `Check` | Report service readiness. |
