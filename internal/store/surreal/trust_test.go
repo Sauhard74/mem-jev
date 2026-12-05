@@ -4,10 +4,15 @@ package surreal
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
+	"github.com/sauhard74/mem-jev/internal/archive"
 	"github.com/sauhard74/mem-jev/internal/domain"
+	"github.com/sauhard74/mem-jev/internal/projection"
 	"github.com/sauhard74/mem-jev/internal/retrieval"
+	"github.com/sauhard74/mem-jev/internal/store"
 	"github.com/sauhard74/mem-jev/internal/store/storetest"
 	surrealdb "github.com/surrealdb/surrealdb.go"
 )
@@ -127,5 +132,106 @@ func TestProcedureProvenanceKeepsTheLeastTrustedTeacher(t *testing.T) {
 	described, err = lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID})
 	if err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
 		t.Fatalf("a clean relearn upgraded provenance: %#v, %v", described, err)
+	}
+}
+
+func aliceTrace(t *testing.T, traceID domain.TraceID, key string, trust domain.Trust) store.CommitIngestRequest {
+	t.Helper()
+	request := storetest.ValidCommitRequest(t)
+	request.TenantID, request.Batch.TenantID = "tenant_a__alice", "tenant_a__alice"
+	archiveKey, err := archive.KeyFor("tenant_a__alice", request.Batch.SchemaVersion, request.Batch.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Archive.Key = archiveKey
+	request.Batch.Trace.ID = traceID
+	request.IdempotencyKeyHash = key
+	request.Trust = trust
+	return request
+}
+
+func TestReplayingAReceivedBatchAsTaintedMarksItTainted(t *testing.T) {
+	ctx := context.Background()
+	db := projectionDatabase(t)
+	request := storetest.ValidCommitRequest(t)
+	request.Trust = domain.TrustClean
+	ingest := NewIngestRepository(db)
+	if _, err := ingest.Commit(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	replay := request
+	replay.Trust = domain.TrustTainted
+	receipt, err := ingest.Commit(ctx, replay)
+	if err != nil || receipt.TraceID != request.Batch.Trace.ID {
+		t.Fatalf("replay = %#v, %v", receipt, err)
+	}
+	if trust, err := NewOutcomeRepository(db).TraceTrust(ctx, request.TenantID, request.Batch.Trace.ID); err != nil || trust != domain.TrustTainted {
+		t.Fatalf("after tainted replay = %q, %v", trust, err)
+	}
+	cleanReplay := request
+	if _, err := ingest.Commit(ctx, cleanReplay); err != nil {
+		t.Fatal(err)
+	}
+	if trust, _ := NewOutcomeRepository(db).TraceTrust(ctx, request.TenantID, request.Batch.Trace.ID); trust != domain.TrustTainted {
+		t.Fatalf("a clean replay upgraded the trace: %q", trust)
+	}
+}
+
+func TestTaintingATraceRevisesTheProceduresItTaught(t *testing.T) {
+	ctx := context.Background()
+	db := projectionDatabase(t)
+	seedProjectionOutcomes(t, db)
+	seedScopeOutcomes(t, db, "tenant_a__alice")
+	learned := storetest.ValidProjectionForTenant(t, "tenant_a__alice", 1, false)
+	ingest := NewIngestRepository(db)
+	if _, err := ingest.Commit(ctx, aliceTrace(t, learned.Manifest.TraceID, strings.Repeat("e", 64), domain.TrustClean)); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if learned.RetrievalDocument, err = retrieval.ReviseTrust(learned.RetrievalDocument, domain.TrustClean); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewProjectionRepository(db).Publish(ctx, learned); err != nil {
+		t.Fatal(err)
+	}
+	versionID := learned.Version.ID
+	describer := NewLifecycleRepository(db)
+	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustClean {
+		t.Fatalf("before = %#v, %v", described, err)
+	}
+	if _, err := ingest.Commit(ctx, aliceTrace(t, learned.Manifest.TraceID, strings.Repeat("f", 64), domain.TrustTainted)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedVersionTrust(t, db, "tenant_a__alice", versionID); got != "" {
+		t.Fatalf("version trust after taint = %q", got)
+	}
+	current, _, err := currentLifecycleDocument(ctx, db, "tenant_a__alice", versionID)
+	if err != nil || current.Trust != domain.TrustUnknown || current.Lifecycle != "candidate" {
+		t.Fatalf("served document after taint = %q %q, %v", current.Trust, current.Lifecycle, err)
+	}
+	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
+		t.Fatalf("after = %#v, %v", described, err)
+	}
+}
+
+func TestPublishRefusesATraceTaintedAfterLoad(t *testing.T) {
+	ctx := context.Background()
+	db := projectionDatabase(t)
+	seedProjectionOutcomes(t, db)
+	seedScopeOutcomes(t, db, "tenant_a__alice")
+	learned := storetest.ValidProjectionForTenant(t, "tenant_a__alice", 1, false)
+	ingest := NewIngestRepository(db)
+	if _, err := ingest.Commit(ctx, aliceTrace(t, learned.Manifest.TraceID, strings.Repeat("e", 64), domain.TrustClean)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ingest.Commit(ctx, aliceTrace(t, learned.Manifest.TraceID, strings.Repeat("f", 64), domain.TrustTainted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewProjectionRepository(db).Publish(ctx, learned); !errors.Is(err, projection.ErrTaintedTrace) {
+		t.Fatalf("publish of a tainted trace = %v", err)
+	}
+	rows, err := surrealdb.Query[[]map[string]any](ctx, db, `SELECT procedure_version_id FROM procedure_version WHERE tenant_id = "tenant_a__alice"`, nil)
+	if err != nil || len((*rows)[0].Result) != 0 {
+		t.Fatalf("a tainted trace published %#v, %v", rows, err)
 	}
 }

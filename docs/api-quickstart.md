@@ -120,7 +120,7 @@ Read-only and limited to the caller's scope (the `retrieval:read` scope and reca
 A trace may name its trust as one environment field, `{"name":"trust","stringValue":"clean"|"tainted"}`. memJev removes the field before the trace is canonicalised, so it never changes the trace hash, a procedure's identity, or what a later retrieval must match. Any other value, a second `trust` field, or `trust` inside an event is refused. memJev keeps the trust on the trace:
 
 - a tainted trace is stored but never synthesised into a procedure, and outcomes recorded on it never earn credit (`tainted_trace`);
-- a resend that says `tainted` marks an already stored trace tainted; nothing ever marks a tainted trace clean;
+- a resend that says `tainted`, including a replay with the same idempotency key, marks an already stored trace tainted, and every procedure it already taught loses `clean` provenance; nothing ever marks a tainted trace clean;
 - a procedure's provenance is `clean` only while every trace that taught it was clean; `Retrieve` candidates and `DescribeProcedures` return it as `PROCEDURE_TRUST_CLEAN` or `PROCEDURE_TRUST_UNKNOWN`.
 
 With `MEMJEV_REQUIRE_TRUST_FOR_PROMOTION=true` (API; default `false`), outcomes on traces that carry no trust earn no credit either (`untrusted_trace`), so only clean traces can promote a procedure.

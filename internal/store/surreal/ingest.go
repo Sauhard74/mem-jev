@@ -10,7 +10,10 @@ import (
 
 	"github.com/sauhard74/mem-jev/internal/archive"
 	"github.com/sauhard74/mem-jev/internal/domain"
+	"github.com/sauhard74/mem-jev/internal/lifecycle"
 	"github.com/sauhard74/mem-jev/internal/observability"
+	"github.com/sauhard74/mem-jev/internal/projection"
+	"github.com/sauhard74/mem-jev/internal/retrieval"
 	"github.com/sauhard74/mem-jev/internal/store"
 	surrealdb "github.com/surrealdb/surrealdb.go"
 )
@@ -102,10 +105,20 @@ func (r *IngestRepository) commitOnce(ctx context.Context, request store.CommitI
 		return store.IngestReceipt{}, fmt.Errorf("find ingest receipt: %w", err)
 	}
 	if found {
-		if cancelErr := tx.Cancel(ctx); cancelErr != nil {
-			return store.IngestReceipt{}, fmt.Errorf("cancel duplicate ingest transaction: %w", cancelErr)
+		resolved, resolveErr := resolveExisting(existing, request.Batch.Hash)
+		if resolveErr != nil || request.Trust != domain.TrustTainted {
+			if cancelErr := tx.Cancel(ctx); cancelErr != nil {
+				return store.IngestReceipt{}, fmt.Errorf("cancel duplicate ingest transaction: %w", cancelErr)
+			}
+			return resolved, resolveErr
 		}
-		return resolveExisting(existing, request.Batch.Hash)
+		if err := markTraceTainted(ctx, tx, request.TenantID, existing.TraceID, r.now().UTC()); err != nil {
+			return store.IngestReceipt{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return store.IngestReceipt{}, fmt.Errorf("commit tainted replay: %w", err)
+		}
+		return resolved, nil
 	}
 	existingArchiveKey, traceFound, err := findTraceArchiveKey(ctx, tx, request.TenantID, request.Batch.Trace.ID)
 	if err != nil {
@@ -133,7 +146,7 @@ func (r *IngestRepository) commitOnce(ctx context.Context, request store.CommitI
 	}
 	if traceFound {
 		if request.Trust == domain.TrustTainted {
-			if err := execute(ctx, tx, "mark trace tainted", `UPDATE trace_run SET trust = "tainted" WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, map[string]any{"tenant_id": string(request.TenantID), "trace_id": string(request.Batch.Trace.ID)}); err != nil {
+			if err := markTraceTainted(ctx, tx, request.TenantID, request.Batch.Trace.ID, createdAt); err != nil {
 				return store.IngestReceipt{}, err
 			}
 		}
@@ -384,4 +397,48 @@ func isUniqueIndexViolation(err error) bool {
 		return true
 	}
 	return err != nil && strings.Contains(err.Error(), "already contains")
+}
+
+func markTraceTainted(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID, at time.Time) error {
+	scope := map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)}
+	if err := execute(ctx, tx, "mark trace tainted", `UPDATE trace_run SET trust = "tainted" WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, scope); err != nil {
+		return err
+	}
+	rows, err := surrealdb.Query[[]struct {
+		VersionID string `json:"procedure_version_id"`
+	}](ctx, tx, `SELECT procedure_version_id FROM synthesis_manifest WHERE tenant_id = $tenant_id AND trace_id = $trace_id AND procedure_version_id != NONE`, scope)
+	if err != nil {
+		return fmt.Errorf("find procedures taught by a tainted trace: %w", err)
+	}
+	if rows == nil || len(*rows) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, row := range (*rows)[0].Result {
+		if row.VersionID == "" || seen[row.VersionID] {
+			continue
+		}
+		seen[row.VersionID] = true
+		if err := execute(ctx, tx, "clear procedure trust", `UPDATE procedure_version SET trust = NONE WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id`, map[string]any{"tenant_id": string(tenantID), "version_id": row.VersionID}); err != nil {
+			return err
+		}
+		document, _, err := currentLifecycleDocument(ctx, tx, tenantID, row.VersionID)
+		if errors.Is(err, lifecycle.ErrLifecycleConflict) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read procedure taught by a tainted trace: %w", err)
+		}
+		if document.Trust != domain.TrustClean {
+			continue
+		}
+		revised, err := retrieval.ReviseTrust(document, domain.TrustUnknown)
+		if err != nil {
+			return err
+		}
+		if _, err := publishRetrievalDocument(ctx, tx, projection.Projection{TenantID: tenantID, Version: projection.Version{ID: row.VersionID}, CreatedAt: at}, revised); err != nil {
+			return fmt.Errorf("republish procedure taught by a tainted trace: %w", err)
+		}
+	}
+	return nil
 }
