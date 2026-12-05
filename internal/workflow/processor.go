@@ -335,6 +335,9 @@ func (p *Processor) Publish(ctx context.Context, request StageRequest) (StageRes
 			return nil, "", "", &StageError{Code: "projection_build_failed", Err: err}
 		}
 		receipt, err := p.projections.Publish(ctx, value)
+		if errors.Is(err, projection.ErrTaintedTrace) {
+			return map[string]string{"trust": string(domain.TrustTainted)}, StageStatusTerminal, "tainted_trace", nil
+		}
 		if err != nil {
 			return nil, "", "", err
 		}

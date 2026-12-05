@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/sauhard74/mem-jev/internal/domain"
@@ -109,5 +110,30 @@ func TestTrustIsProvenanceOnlyAndNeverChangesProcedureIdentity(t *testing.T) {
 		if fact.Name == domain.TrustFieldName {
 			t.Fatal("trust became a required environment fact")
 		}
+	}
+}
+
+type taintedAtPublish struct {
+	projection.Repository
+	calls int
+}
+
+func (r *taintedAtPublish) Publish(context.Context, projection.Projection) (projection.PublishReceipt, error) {
+	r.calls++
+	return projection.PublishReceipt{}, fmt.Errorf("store publish projection: %w", projection.ErrTaintedTrace)
+}
+
+func TestATraceTaintedBeforePublishEndsWithoutAProcedure(t *testing.T) {
+	processor, projections, request := testProcessorWithTrust(t, true, domain.TrustClean)
+	tainted := &taintedAtPublish{Repository: projections}
+	processor.projections = tainted
+	results := runAllStages(t, processor, request)
+	last := results[len(results)-1]
+	if len(results) != 5 || last.Status != StageStatusTerminal || last.Code != "tainted_trace" || tainted.calls != 1 {
+		t.Fatalf("results = %#v calls=%d", results, tainted.calls)
+	}
+	counts, err := projections.Counts(context.Background())
+	if err != nil || counts != (projection.Counts{}) {
+		t.Fatalf("counts = %#v, %v", counts, err)
 	}
 }

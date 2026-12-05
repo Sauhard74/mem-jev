@@ -86,6 +86,9 @@ func (r *ProjectionRepository) publishOnce(ctx context.Context, value projection
 		_ = tx.Cancel(ctx)
 		return projection.PublishReceipt{ManifestID: value.Manifest.ID, ProcedureID: value.Family.ID, ProcedureVersionID: value.Version.ID, Disposition: projection.DispositionDuplicate}, nil
 	}
+	if err := holdCleanSource(ctx, tx, value.TenantID, value.Manifest.TraceID); err != nil {
+		return projection.PublishReceipt{}, err
+	}
 	receipt := projection.PublishReceipt{ManifestID: value.Manifest.ID, ProcedureID: value.Family.ID, ProcedureVersionID: value.Version.ID, Disposition: projection.DispositionPublished}
 	if value.Manifest.Status == "abstained" {
 		if err := createManifest(ctx, tx, value); err != nil {
@@ -796,4 +799,19 @@ func versionTrusted(ctx context.Context, tx *surrealdb.Transaction, id models.Re
 		return false
 	}
 	return *(*rows)[0].Result[0].Trust == string(domain.TrustClean)
+}
+
+func holdCleanSource(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID) error {
+	scope := map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)}
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, tx, `SELECT trust FROM trace_run WHERE tenant_id = $tenant_id AND trace_id = $trace_id LIMIT 1`, scope)
+	if err != nil {
+		return err
+	}
+	if rows != nil && len(*rows) > 0 && len((*rows)[0].Result) > 0 && (*rows)[0].Result[0].Trust != nil && domain.StoredTrust(*(*rows)[0].Result[0].Trust) == domain.TrustTainted {
+		return projection.ErrTaintedTrace
+	}
+	_, err = surrealdb.Query[any](ctx, tx, `UPDATE trace_run SET trust = trust WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, scope)
+	return err
 }
