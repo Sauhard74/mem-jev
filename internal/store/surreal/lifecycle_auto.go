@@ -110,9 +110,15 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 	if headFound && last[0] != ^uint64(0) {
 		priorSamples = last[0] + last[1]
 	}
+	revoked := false
+	if prior == lifecycle.Trial && priorSamples >= manifest.TrialMinimumCausalSamples && samples < manifest.TrialMinimumCausalSamples {
+		if revoked, err = r.creditRevokedSince(ctx, tenantID, versionID, head.DecisionID); err != nil {
+			return lifecycle.Decision{}, false, err
+		}
+	}
 	decision, err := lifecycle.Evaluate(lifecycle.EvaluationRequest{
 		TenantID: tenantID, ProcedureID: document.ProcedureID, ProcedureVersionID: versionID, PriorState: prior,
-		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff, PriorCausalSamples: priorSamples,
+		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff, PriorCausalSamples: priorSamples, CreditRevoked: revoked,
 	})
 	if err != nil {
 		return lifecycle.Decision{}, false, err
@@ -177,6 +183,34 @@ func (r *LifecycleRepository) trialStartedAt(ctx context.Context, tenantID domai
 		started = cutoff
 	}
 	return started, nil
+}
+
+func (r *LifecycleRepository) creditRevokedSince(ctx context.Context, tenantID domain.TenantID, versionID, decisionID string) (bool, error) {
+	scope := map[string]any{"tenant_id": string(tenantID), "version_id": versionID, "decision_id": decisionID}
+	decided, err := surrealdb.Query[[]struct {
+		CreatedAt models.CustomDateTime `json:"created_at"`
+	}](ctx, r.db, `SELECT created_at FROM lifecycle_decision WHERE tenant_id = $tenant_id AND lifecycle_decision_id = $decision_id LIMIT 1`, scope)
+	if err != nil {
+		return false, databaseFailure("read lifecycle decision time", err)
+	}
+	if decided == nil || len(*decided) == 0 || len((*decided)[0].Result) == 0 {
+		return false, nil
+	}
+	outcomes, err := surrealdb.Query[[]string](ctx, r.db, `SELECT VALUE outcome_id FROM outcome_credit WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id AND credit_class = "unattributable" AND reason_codes CONTAINS "tainted_trace"`, scope)
+	if err != nil {
+		return false, databaseFailure("read revoked outcome credit", err)
+	}
+	if outcomes == nil || len(*outcomes) == 0 || len((*outcomes)[0].Result) == 0 {
+		return false, nil
+	}
+	scope["outcome_ids"], scope["since"] = (*outcomes)[0].Result, (*decided)[0].Result[0].CreatedAt
+	revocations, err := surrealdb.Query[[]struct {
+		Count int `json:"count"`
+	}](ctx, r.db, `SELECT count() AS count FROM audit_event WHERE tenant_id = $tenant_id AND subject_id IN $outcome_ids AND event_type = "outcome_credit_revoked" AND created_at >= $since GROUP ALL`, scope)
+	if err != nil {
+		return false, databaseFailure("read outcome credit revocations", err)
+	}
+	return revocations != nil && len(*revocations) > 0 && len((*revocations)[0].Result) > 0 && (*revocations)[0].Result[0].Count > 0, nil
 }
 
 func (r *LifecycleRepository) decisionCounts(ctx context.Context, tenantID domain.TenantID, decisionID string) ([2]uint64, error) {

@@ -169,15 +169,16 @@ func TestDefaultPolicyDemotesTrialOnVerifiedFailures(t *testing.T) {
 	}
 }
 
-func TestTrialReturnsToCandidateWhenRevokedEvidenceFallsBelowTheTrialMinimum(t *testing.T) {
+func TestTrialReturnsToCandidateOnlyWhenRevokedEvidenceFallsBelowTheTrialMinimum(t *testing.T) {
 	now := time.Date(2026, 11, 12, 8, 0, 0, 0, time.UTC)
 	manifest, err := lifecycle.DefaultPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
+	minimum := manifest.TrialMinimumCausalSamples
 	request := lifecycle.EvaluationRequest{TenantID: "tenant_a", ProcedureID: "proc_a", ProcedureVersionID: "pv_a", PriorState: lifecycle.Trial, Manifest: manifest, EvidenceCutoffAt: now, EvaluatedAt: now,
-		PriorCausalSamples: manifest.TrialMinimumCausalSamples,
-		Evidence:           lifecycle.Evidence{CausalSuccessCount: manifest.TrialMinimumCausalSamples - 1, LatestCausalAt: now, TrialStartedAt: now.Add(-time.Minute)}}
+		PriorCausalSamples: minimum, CreditRevoked: true,
+		Evidence: lifecycle.Evidence{CausalSuccessCount: minimum - 1, LatestCausalAt: now, TrialStartedAt: now.Add(-time.Minute)}}
 	decision, err := lifecycle.Evaluate(request)
 	if err != nil || decision.NextState != lifecycle.Candidate || !contains(decision.ReasonCodes, lifecycle.ReasonTrialDemoted) || !contains(decision.ReasonCodes, lifecycle.ReasonInsufficientSamples) {
 		t.Fatalf("revoked below minimum = %#v, %v", decision, err)
@@ -186,7 +187,15 @@ func TestTrialReturnsToCandidateWhenRevokedEvidenceFallsBelowTheTrialMinimum(t *
 	if decision, err = lifecycle.Evaluate(request); err != nil || decision.NextState != lifecycle.Candidate {
 		t.Fatalf("all evidence revoked = %#v, %v", decision, err)
 	}
-	request.PriorCausalSamples = 0
+	request.CreditRevoked = false
+	if decision, err = lifecycle.Evaluate(request); err != nil || decision.NextState != lifecycle.Trial || !contains(decision.ReasonCodes, lifecycle.ReasonEvidenceStale) {
+		t.Fatalf("all evidence expired = %#v, %v", decision, err)
+	}
+	request.Evidence = lifecycle.Evidence{CausalSuccessCount: minimum - 1, LatestCausalAt: now, TrialStartedAt: now.Add(-time.Minute)}
+	if decision, err = lifecycle.Evaluate(request); err != nil || decision.NextState != lifecycle.Trial {
+		t.Fatalf("some evidence expired = %#v, %v", decision, err)
+	}
+	request.CreditRevoked, request.PriorCausalSamples = true, 0
 	request.Evidence = lifecycle.Evidence{CausalSuccessCount: 1, LatestCausalAt: now, TrialStartedAt: now.Add(-time.Minute)}
 	if decision, err = lifecycle.Evaluate(request); err != nil || decision.NextState != lifecycle.Trial {
 		t.Fatalf("trial entered with few samples = %#v, %v", decision, err)

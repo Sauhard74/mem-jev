@@ -494,13 +494,17 @@ func revokeTaintedTraceCredit(ctx context.Context, tx *surrealdb.Transaction, te
 		if !replaced {
 			reasons := append([]string{"tainted_trace"}, row.Reasons...)
 			slices.Sort(reasons)
-			sum := sha256.Sum256([]byte(row.Hash + "\x00tainted_trace"))
-			if err := execute(ctx, tx, "create tainted credit tombstone", "CREATE ONLY outcome_credit CONTENT $record", map[string]any{"record": map[string]any{
+			sum := sha256.Sum256([]byte(row.Canonical + "\x00tainted_trace"))
+			tombstone := map[string]any{
 				"tenant_id": string(tenantID), "outcome_credit_id": row.ID, "outcome_id": row.OutcomeID, "injection_id": row.Injection,
 				"task_execution_id": row.Execution, "credit_class": string(credit.Unattributable), "rule_manifest_id": row.Manifest,
 				"selection_hash": row.Selection, "reason_codes": slices.Compact(reasons), "canonical_credit": row.Canonical,
 				"created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "schema_version": row.Schema, "content_hash": hex.EncodeToString(sum[:]),
-			}}); err != nil {
+			}
+			if row.VersionID != "" {
+				tombstone["procedure_version_id"] = row.VersionID
+			}
+			if err := execute(ctx, tx, "create tainted credit tombstone", "CREATE ONLY outcome_credit CONTENT $record", map[string]any{"record": tombstone}); err != nil {
 				return err
 			}
 		}

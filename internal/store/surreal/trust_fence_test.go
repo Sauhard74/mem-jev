@@ -234,21 +234,16 @@ func TestTaintRevokesCreditEarnedBeforeIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(time.Minute)); err != nil {
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now); err != nil {
 		t.Fatal(err)
 	}
 	if state := documentLifecycle(t, db, "tenant_a", run.versionID); state != "trial" {
 		t.Fatalf("lifecycle before taint = %q", state)
 	}
 
-	tainted := storetest.ValidCommitRequest(t)
-	tainted.IdempotencyKeyHash = strings.Repeat("9", 64)
-	tainted.Trust = domain.TrustTainted
-	if _, err := NewIngestRepository(db).Commit(ctx, tainted); err != nil {
-		t.Fatal(err)
-	}
+	taintRun(t, db, "9", now.Add(10*time.Second))
 	class, reasons, versionID := storedCredit(t, db, run.request.Outcome.ID)
-	if class != string(credit.Unattributable) || versionID != nil || !strings.Contains(strings.Join(reasons, ","), "tainted_trace") {
+	if class != string(credit.Unattributable) || versionID == nil || *versionID != run.versionID || !strings.Contains(strings.Join(reasons, ","), "tainted_trace") {
 		t.Fatalf("credit after taint = %q %v %v", class, reasons, versionID)
 	}
 	audits, err := surrealdb.Query[[]map[string]any](ctx, db, `SELECT reason_code FROM audit_event WHERE tenant_id = "tenant_a" AND event_type = "outcome_credit_revoked" AND subject_id = $outcome_id`, map[string]any{"outcome_id": string(run.request.Outcome.ID)})
@@ -259,18 +254,14 @@ func TestTaintRevokesCreditEarnedBeforeIt(t *testing.T) {
 	if err != nil || len(after) != 1 || after[0].Evidence.CausalSuccessCount != 2 || after[0].Evidence.WilsonLowerBoundPPM != lifecycle.DescribedWilsonLowerBoundPPM(2, 0) {
 		t.Fatalf("after taint = %#v, %v", after, err)
 	}
-	decisions, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(2*time.Minute))
+	decisions, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(20*time.Second))
 	if err != nil || len(decisions) != 1 || decisions[0].PriorState != lifecycle.Trial || decisions[0].NextState != lifecycle.Candidate || decisions[0].CausalSuccessCount != 2 {
 		t.Fatalf("decision after taint = %#v, %v", decisions, err)
 	}
 	if state := documentLifecycle(t, db, "tenant_a", run.versionID); state != "candidate" {
 		t.Fatalf("lifecycle after taint = %q", state)
 	}
-	duplicate := tainted
-	duplicate.IdempotencyKeyHash = strings.Repeat("8", 64)
-	if _, err := NewIngestRepository(db).Commit(ctx, duplicate); err != nil {
-		t.Fatalf("second tainted resend = %v", err)
-	}
+	taintRun(t, db, "8", now.Add(30*time.Second))
 }
 
 func TestOutcomeOnATaintedTraceEarnsNoCreditInsideTheCommit(t *testing.T) {
@@ -287,7 +278,7 @@ func TestOutcomeOnATaintedTraceEarnsNoCreditInsideTheCommit(t *testing.T) {
 		t.Fatalf("outcome on a tainted trace = %#v, %v", receipt, err)
 	}
 	class, reasons, versionID := storedCredit(t, run.db, run.request.Outcome.ID)
-	if class != string(credit.Unattributable) || versionID != nil || !strings.Contains(strings.Join(reasons, ","), "tainted_trace") {
+	if class != string(credit.Unattributable) || versionID == nil || *versionID != run.versionID || !strings.Contains(strings.Join(reasons, ","), "tainted_trace") {
 		t.Fatalf("stored credit = %q %v %v", class, reasons, versionID)
 	}
 }
@@ -335,10 +326,111 @@ func TestTaintKeepsATombstoneForCreditItCannotParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	class, reasons, versionID := storedCredit(t, db, domain.OutcomeID(outcomeID))
-	if class != string(credit.Unattributable) || versionID != nil || strings.Join(reasons, ",") != "tainted_trace" {
+	if class != string(credit.Unattributable) || versionID == nil || *versionID != "pv_unparsed" || strings.Join(reasons, ",") != "tainted_trace" {
 		t.Fatalf("tombstone = %q %v %v", class, reasons, versionID)
 	}
 	if evidence, err := NewLifecycleRepository(db).causalEvidence(ctx, "tenant_a", "pv_unparsed", now); err != nil || evidence.CausalSuccessCount != 0 {
 		t.Fatalf("tombstone still counts = %#v, %v", evidence, err)
+	}
+}
+
+func trialWithCredit(t *testing.T, decidedAt time.Time) (creditedRun, *LifecycleRepository, lifecycle.PolicyManifest) {
+	t.Helper()
+	ctx := context.Background()
+	run := newCreditedRun(t)
+	for range 2 {
+		seedCausalCredit(t, run.db, "tenant_a", run.versionID, "causal_success", time.Now().UTC().Add(-time.Hour))
+	}
+	if _, err := run.outcomes.CommitOutcome(ctx, run.request); err != nil {
+		t.Fatal(err)
+	}
+	repository := NewLifecycleRepository(run.db)
+	manifest, err := lifecycle.DefaultPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, decidedAt); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("lifecycle = %q", state)
+	}
+	return run, repository, manifest
+}
+
+func expireSeededCredit(t *testing.T, db *surrealdb.DB, versionID string) {
+	t.Helper()
+	if _, err := surrealdb.Query[any](context.Background(), db, `DELETE outcome_credit WHERE tenant_id = "tenant_a" AND procedure_version_id = $version_id AND canonical_credit = "{}"`, map[string]any{"version_id": versionID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func taintRun(t *testing.T, db *surrealdb.DB, key string, at time.Time) {
+	t.Helper()
+	tainted := storetest.ValidCommitRequest(t)
+	tainted.IdempotencyKeyHash = strings.Repeat(key, 64)
+	tainted.Trust = domain.TrustTainted
+	ingest := NewIngestRepository(db)
+	ingest.now = func() time.Time { return at }
+	if _, err := ingest.Commit(context.Background(), tainted); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrialWhoseCreditOnlyExpiresStaysTrial(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireSeededCredit(t, run.db, run.versionID)
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("expired credit demoted the trial: %q", state)
+	}
+}
+
+func TestTrialWithRevokedAndExpiredCreditReturnsToCandidate(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireSeededCredit(t, run.db, run.versionID)
+	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "candidate" {
+		t.Fatalf("revoked credit kept the trial: %q", state)
+	}
+}
+
+func TestRevocationBeforeTheTrialDecisionDoesNotDemoteOnLaterExpiry(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run := newCreditedRun(t)
+	for range 3 {
+		seedCausalCredit(t, run.db, "tenant_a", run.versionID, "causal_success", time.Now().UTC().Add(-time.Hour))
+	}
+	if _, err := run.outcomes.CommitOutcome(ctx, run.request); err != nil {
+		t.Fatal(err)
+	}
+	taintRun(t, run.db, "9", base)
+	repository := NewLifecycleRepository(run.db)
+	manifest, err := lifecycle.DefaultPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("lifecycle = %q", state)
+	}
+	expireSeededCredit(t, run.db, run.versionID)
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("an earlier revocation demoted the trial on expiry: %q", state)
 	}
 }

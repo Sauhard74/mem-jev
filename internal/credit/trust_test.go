@@ -83,7 +83,7 @@ func TestTaintedReclassifiesEarnedCreditAsUnattributable(t *testing.T) {
 	if err != nil || credit.Validate(revoked) != nil {
 		t.Fatalf("revoked = %#v, %v", revoked, err)
 	}
-	if revoked.ID != earned.ID || revoked.Class != credit.Unattributable || revoked.ProcedureVersionID != "" || !strings.Contains(strings.Join(revoked.ReasonCodes, ","), "tainted_trace") || revoked.ContentHash == earned.ContentHash {
+	if revoked.ID != earned.ID || revoked.Class != credit.Unattributable || revoked.ProcedureVersionID != earned.ProcedureVersionID || !strings.Contains(strings.Join(revoked.ReasonCodes, ","), "tainted_trace") || revoked.ContentHash == earned.ContentHash {
 		t.Fatalf("revoked = %#v", revoked)
 	}
 	again, err := credit.Tainted(revoked)

@@ -122,7 +122,7 @@ func Tainted(record Record) (Record, error) {
 		return record, nil
 	}
 	value := record
-	value.Class, value.ProcedureVersionID = Unattributable, ""
+	value.Class = Unattributable
 	value.ReasonCodes = append([]string(nil), record.ReasonCodes...)
 	if !slices.Contains(value.ReasonCodes, "tainted_trace") {
 		value.ReasonCodes = append(value.ReasonCodes, "tainted_trace")
