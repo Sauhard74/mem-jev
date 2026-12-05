@@ -28,12 +28,17 @@ func StartSurreal(t *testing.T, image string) *surrealdb.DB {
 
 func StartSurrealInstance(t *testing.T, image string) SurrealInstance {
 	t.Helper()
+	return StartSurrealEngine(t, image, "memory")
+}
+
+func StartSurrealEngine(t *testing.T, image, engine string) SurrealInstance {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, "docker", "run", "--detach", "--rm",
 		"--publish", "127.0.0.1::8000", image,
-		"start", "--log", "warn", "--user", "root", "--pass", "root", "memory")
+		"start", "--log", "warn", "--user", "root", "--pass", "root", engine)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("start SurrealDB container: %v: %s", err, strings.TrimSpace(string(output)))

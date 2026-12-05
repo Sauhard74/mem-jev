@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -111,4 +112,20 @@ func Validate(record Record) error {
 
 func validClass(value Class) bool {
 	return value == CausalSuccess || value == AssociatedSuccess || value == CausalFailure || value == AssociatedFailure || value == Unattributable
+}
+
+func Tainted(record Record) (Record, error) {
+	if Validate(record) != nil {
+		return Record{}, ErrInvalidCredit
+	}
+	if record.Class == Unattributable && slices.Contains(record.ReasonCodes, "tainted_trace") {
+		return record, nil
+	}
+	value := record
+	value.Class, value.ProcedureVersionID = Unattributable, ""
+	value.ReasonCodes = append([]string(nil), record.ReasonCodes...)
+	if !slices.Contains(value.ReasonCodes, "tainted_trace") {
+		value.ReasonCodes = append(value.ReasonCodes, "tainted_trace")
+	}
+	return newRecord(value)
 }

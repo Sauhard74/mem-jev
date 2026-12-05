@@ -60,3 +60,39 @@ func TestAssignNeverCreditsTaintedOrUntrustedTraces(t *testing.T) {
 		})
 	}
 }
+
+func TestTaintedReclassifiesEarnedCreditAsUnattributable(t *testing.T) {
+	created := time.Date(2026, 9, 20, 4, 0, 0, 0, time.UTC)
+	selected, err := selection.NewRecord(storetest.SelectionDraft(t, "tenant_a", 'a'), strings.Repeat("d", 64), created, created.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := credit.NewRuleManifest("credit.v1", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := evidence.Canonicalize("tenant_a", &memjevv1.RecordOutcomeRequest{TraceId: "tr_" + strings.Repeat("a", 64), Evidence: []*memjevv1.OutcomeEvidence{{ClientEvidenceId: "ev_1", Class: memjevv1.EvidenceClass_EVIDENCE_CLASS_GOAL_PREDICATE, Verdict: memjevv1.EvidenceVerdict_EVIDENCE_VERDICT_SATISFIED, PredicateId: "goal.done", VerifierId: "verifier", ObservedAt: timestamppb.New(created.Add(time.Minute))}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earned, err := credit.Assign(credit.AssignmentRequest{Manifest: manifest, Selection: selected, Outcome: outcome, Evaluation: evidence.Result{State: domain.OutcomeStateVerifiedSuccess}, InjectionID: selected.InjectionID, TaskExecutionID: selection.TaskExecutionID(selected.InjectionID), Now: created.Add(10 * time.Minute), TraceTrust: domain.TrustClean})
+	if err != nil || earned.Class != credit.CausalSuccess || earned.ProcedureVersionID == "" {
+		t.Fatalf("earned = %#v, %v", earned, err)
+	}
+	revoked, err := credit.Tainted(earned)
+	if err != nil || credit.Validate(revoked) != nil {
+		t.Fatalf("revoked = %#v, %v", revoked, err)
+	}
+	if revoked.ID != earned.ID || revoked.Class != credit.Unattributable || revoked.ProcedureVersionID != "" || !strings.Contains(strings.Join(revoked.ReasonCodes, ","), "tainted_trace") || revoked.ContentHash == earned.ContentHash {
+		t.Fatalf("revoked = %#v", revoked)
+	}
+	again, err := credit.Tainted(revoked)
+	if err != nil || again.ContentHash != revoked.ContentHash {
+		t.Fatalf("second taint = %#v, %v", again, err)
+	}
+	tampered := earned
+	tampered.Class = credit.AssociatedSuccess
+	if _, err := credit.Tainted(tampered); err == nil {
+		t.Fatal("tampered credit was accepted")
+	}
+}

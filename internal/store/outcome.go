@@ -125,6 +125,10 @@ func CreditSupersededAuditEventID(tenantID domain.TenantID, outcomeID domain.Out
 	return "audit_" + hashIdentity(strings.Join([]string{string(tenantID), string(outcomeID), "credit_superseded", "v1"}, "\x00"))
 }
 
+func CreditTaintedAuditEventID(tenantID domain.TenantID, outcomeID domain.OutcomeID) string {
+	return "audit_" + hashIdentity(strings.Join([]string{string(tenantID), string(outcomeID), "credit_tainted", "v1"}, "\x00"))
+}
+
 func OutcomeAuditEventID(tenantID domain.TenantID, outcomeID domain.OutcomeID) string {
 	return "audit_" + hashIdentity(strings.Join([]string{string(tenantID), string(outcomeID), "evidence_conflict", "v1"}, "\x00"))
 }

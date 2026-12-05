@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"regexp"
 
 	"buf.build/go/protovalidate"
 	"connectrpc.com/connect"
@@ -31,7 +34,7 @@ func (h *procedureHandler) DescribeProcedures(ctx context.Context, request *conn
 	if h.describer == nil {
 		return nil, safeConnectError(ctx, connect.CodeUnavailable, "describe_unavailable", true)
 	}
-	result, err := h.describer.DescribeProcedures(ctx, principal.TenantID, request.Msg.GetProcedureVersionIds())
+	result, err := h.describer.DescribeProcedures(ctx, principal.TenantID, principal.Region, request.Msg.GetProcedureVersionIds())
 	if errors.Is(err, procedurelifecycle.ErrInvalidDescribe) {
 		return nil, safeConnectError(ctx, connect.CodeInvalidArgument, "invalid_describe_request", false)
 	}
@@ -46,7 +49,7 @@ func describeResponse(result []procedurelifecycle.Description) *memjevv1.Describ
 	for index, item := range result {
 		steps := make([]*memjevv1.ProcedurePlanStep, len(item.Steps))
 		for stepIndex, step := range item.Steps {
-			steps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: step.ToolName, ToolVersion: step.ToolVersion, ContractVersionId: step.ContractVersionID}
+			steps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: step.ToolVersion, ContractVersionId: step.ContractVersionID}
 		}
 		evidence := &memjevv1.ProcedureEvidence{
 			CausalSuccessCount: item.Evidence.CausalSuccessCount, CausalFailureCount: item.Evidence.CausalFailureCount,
@@ -66,4 +69,14 @@ func describeResponse(result []procedurelifecycle.Description) *memjevv1.Describ
 		}
 	}
 	return &memjevv1.DescribeProceduresResponse{Procedures: procedures}
+}
+
+var safeToolNamePattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
+
+func safeToolName(name string) string {
+	if safeToolNamePattern.MatchString(name) {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return "opaque_" + hex.EncodeToString(sum[:6])
 }

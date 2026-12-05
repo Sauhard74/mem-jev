@@ -12,15 +12,14 @@ import (
 	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
-func (r *LifecycleRepository) DescribeProcedures(ctx context.Context, tenantID domain.TenantID, versionIDs []string) ([]lifecycle.Description, error) {
+func (r *LifecycleRepository) DescribeProcedures(ctx context.Context, tenantID domain.TenantID, region string, versionIDs []string) ([]lifecycle.Description, error) {
 	if r == nil || r.db == nil {
 		return nil, lifecycle.ErrLifecycleNotFound
 	}
 	if err := lifecycle.ValidateDescribeRequest(tenantID, versionIDs); err != nil {
 		return nil, err
 	}
-	parameters := map[string]any{"tenant_id": string(tenantID), "version_ids": versionIDs}
-	documents, err := r.describedDocuments(ctx, parameters)
+	documents, err := r.describedDocuments(ctx, tenantID, region, versionIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +33,7 @@ func (r *LifecycleRepository) DescribeProcedures(ctx context.Context, tenantID d
 			found = append(found, id)
 		}
 	}
-	parameters["version_ids"] = found
+	parameters := map[string]any{"tenant_id": string(tenantID), "version_ids": found}
 	evidence, err := r.describedEvidence(ctx, parameters)
 	if err != nil {
 		return nil, err
@@ -64,36 +63,34 @@ func (r *LifecycleRepository) DescribeProcedures(ctx context.Context, tenantID d
 	return result, nil
 }
 
-func (r *LifecycleRepository) describedDocuments(ctx context.Context, parameters map[string]any) (map[string]retrieval.Document, error) {
+func (r *LifecycleRepository) describedDocuments(ctx context.Context, tenantID domain.TenantID, region string, versionIDs []string) (map[string]retrieval.Document, error) {
 	type row struct {
-		VersionID string `json:"procedure_version_id"`
 		ID        string `json:"retrieval_document_id"`
 		Hash      string `json:"content_hash"`
 		Canonical string `json:"canonical_document"`
-		Epoch     uint64 `json:"projection_epoch"`
-	}
-	rows, err := surrealdb.Query[[]row](ctx, r.db, `SELECT procedure_version_id, retrieval_document_id, content_hash, canonical_document, projection_epoch FROM retrieval_document WHERE tenant_id = $tenant_id AND procedure_version_id IN $version_ids ORDER BY projection_epoch DESC`, parameters)
-	if err != nil {
-		return nil, databaseFailure("read described procedures", err)
 	}
 	result := make(map[string]retrieval.Document)
-	if rows == nil || len(*rows) == 0 {
+	if region == "" {
 		return result, nil
 	}
-	tenantID, _ := parameters["tenant_id"].(string)
-	for _, stored := range (*rows)[0].Result {
-		if _, seen := result[stored.VersionID]; seen {
+	for _, versionID := range versionIDs {
+		rows, err := surrealdb.Query[[]row](ctx, r.db, `SELECT retrieval_document_id, content_hash, canonical_document, projection_epoch FROM retrieval_document WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id ORDER BY projection_epoch DESC LIMIT 1`, map[string]any{"tenant_id": string(tenantID), "version_id": versionID})
+		if err != nil {
+			return nil, databaseFailure("read described procedures", err)
+		}
+		if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 {
 			continue
 		}
+		stored := (*rows)[0].Result[0]
 		var document retrieval.Document
 		if err := json.Unmarshal([]byte(stored.Canonical), &document); err != nil {
 			continue
 		}
 		document.ID, document.ContentHash, document.CanonicalJSON = stored.ID, stored.Hash, []byte(stored.Canonical)
-		if retrieval.ValidateDocument(document) != nil || string(document.TenantID) != tenantID || document.ProcedureVersionID != stored.VersionID {
+		if retrieval.ValidateDocument(document) != nil || document.TenantID != tenantID || document.ProcedureVersionID != versionID || document.ResidencyRegion != region {
 			continue
 		}
-		result[stored.VersionID] = document
+		result[versionID] = document
 	}
 	return result, nil
 }

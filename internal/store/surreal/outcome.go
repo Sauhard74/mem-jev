@@ -121,6 +121,19 @@ func (r *OutcomeRepository) commitOutcomeOnce(ctx context.Context, request store
 			}
 			supersededClaim = claimedOutcome
 		}
+		if request.Credit.Class != credit.Unattributable {
+			trust, holdErr := holdTraceTrust(ctx, tx, request.TenantID, request.Outcome.TraceID)
+			if holdErr != nil {
+				return store.OutcomeReceipt{}, fmt.Errorf("hold outcome trace trust: %w", holdErr)
+			}
+			if trust == domain.TrustTainted {
+				revoked, taintErr := credit.Tainted(*request.Credit)
+				if taintErr != nil {
+					return store.OutcomeReceipt{}, store.ErrInvalidOutcomeCommit
+				}
+				request.Credit = &revoked
+			}
+		}
 	}
 	createdAt := r.now().UTC()
 	receipt := store.OutcomeReceipt{

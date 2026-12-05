@@ -802,16 +802,25 @@ func versionTrusted(ctx context.Context, tx *surrealdb.Transaction, id models.Re
 }
 
 func holdCleanSource(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID) error {
-	scope := map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)}
-	rows, err := surrealdb.Query[[]struct {
-		Trust *string `json:"trust"`
-	}](ctx, tx, `SELECT trust FROM trace_run WHERE tenant_id = $tenant_id AND trace_id = $trace_id LIMIT 1`, scope)
+	trust, err := holdTraceTrust(ctx, tx, tenantID, traceID)
 	if err != nil {
 		return err
 	}
-	if rows != nil && len(*rows) > 0 && len((*rows)[0].Result) > 0 && (*rows)[0].Result[0].Trust != nil && domain.StoredTrust(*(*rows)[0].Result[0].Trust) == domain.TrustTainted {
+	if trust == domain.TrustTainted {
 		return projection.ErrTaintedTrace
 	}
-	_, err = surrealdb.Query[any](ctx, tx, `UPDATE trace_run SET trust = trust WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, scope)
-	return err
+	return nil
+}
+
+func holdTraceTrust(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID) (domain.Trust, error) {
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, tx, `UPDATE trace_run SET trust_fence = (trust_fence ?? 0) + 1 WHERE tenant_id = $tenant_id AND trace_id = $trace_id RETURN trust`, map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
+	if err != nil {
+		return domain.TrustUnknown, err
+	}
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Trust == nil {
+		return domain.TrustUnknown, nil
+	}
+	return domain.StoredTrust(*(*rows)[0].Result[0].Trust), nil
 }

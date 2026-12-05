@@ -104,7 +104,7 @@ func TestProcedureProvenanceKeepsTheLeastTrustedTeacher(t *testing.T) {
 		t.Fatalf("version trust = %q", got)
 	}
 	lifecycleRepository := NewLifecycleRepository(db)
-	described, err := lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID})
+	described, err := lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{versionID})
 	if err != nil || len(described) != 1 || described[0].Trust != domain.TrustClean {
 		t.Fatalf("described = %#v, %v", described, err)
 	}
@@ -118,7 +118,7 @@ func TestProcedureProvenanceKeepsTheLeastTrustedTeacher(t *testing.T) {
 	if got := storedVersionTrust(t, db, "tenant_a__alice", versionID); got != "" {
 		t.Fatalf("version trust after untagged relearn = %q", got)
 	}
-	described, err = lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID})
+	described, err = lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{versionID})
 	if err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
 		t.Fatalf("described after relearn = %#v, %v", described, err)
 	}
@@ -129,7 +129,7 @@ func TestProcedureProvenanceKeepsTheLeastTrustedTeacher(t *testing.T) {
 	if _, err := projections.Publish(ctx, cleanAgain); err != nil {
 		t.Fatal(err)
 	}
-	described, err = lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID})
+	described, err = lifecycleRepository.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{versionID})
 	if err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
 		t.Fatalf("a clean relearn upgraded provenance: %#v, %v", described, err)
 	}
@@ -196,7 +196,7 @@ func TestTaintingATraceRevisesTheProceduresItTaught(t *testing.T) {
 	}
 	versionID := learned.Version.ID
 	describer := NewLifecycleRepository(db)
-	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustClean {
+	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustClean {
 		t.Fatalf("before = %#v, %v", described, err)
 	}
 	if _, err := ingest.Commit(ctx, aliceTrace(t, learned.Manifest.TraceID, strings.Repeat("f", 64), domain.TrustTainted)); err != nil {
@@ -209,7 +209,7 @@ func TestTaintingATraceRevisesTheProceduresItTaught(t *testing.T) {
 	if err != nil || current.Trust != domain.TrustUnknown || current.Lifecycle != "candidate" {
 		t.Fatalf("served document after taint = %q %q, %v", current.Trust, current.Lifecycle, err)
 	}
-	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
+	if described, err := describer.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{versionID}); err != nil || len(described) != 1 || described[0].Trust != domain.TrustUnknown {
 		t.Fatalf("after = %#v, %v", described, err)
 	}
 }

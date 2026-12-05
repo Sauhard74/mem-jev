@@ -23,14 +23,15 @@ import (
 type recordingDescriber struct {
 	calls  int
 	tenant domain.TenantID
+	region string
 	ids    []string
 	result []procedurelifecycle.Description
 	err    error
 }
 
-func (d *recordingDescriber) DescribeProcedures(_ context.Context, tenantID domain.TenantID, ids []string) ([]procedurelifecycle.Description, error) {
+func (d *recordingDescriber) DescribeProcedures(_ context.Context, tenantID domain.TenantID, region string, ids []string) ([]procedurelifecycle.Description, error) {
 	d.calls++
-	d.tenant, d.ids = tenantID, append([]string(nil), ids...)
+	d.tenant, d.region, d.ids = tenantID, region, append([]string(nil), ids...)
 	return d.result, d.err
 }
 
@@ -67,8 +68,8 @@ func TestDescribeProceduresScopesToCallerAndMapsEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fake.tenant != "tenant_a" || strings.Join(fake.ids, ",") != "pv_a,pv_b,pv_c" {
-		t.Fatalf("describer saw tenant=%q ids=%v", fake.tenant, fake.ids)
+	if fake.tenant != "tenant_a" || fake.region != testPrincipal(policy.RecallOnly).Region || fake.region == "" || strings.Join(fake.ids, ",") != "pv_a,pv_b,pv_c" {
+		t.Fatalf("describer saw tenant=%q region=%q ids=%v", fake.tenant, fake.region, fake.ids)
 	}
 	got := response.Msg.GetProcedures()
 	if len(got) != 3 {
@@ -236,5 +237,47 @@ func TestRetrieveCandidatesCarryProvenance(t *testing.T) {
 	response := retrieveResponse(retrieval.ServiceResponse{Candidates: []retrieval.SelectedCandidate{{VersionID: "pv_clean", Trust: domain.TrustClean}, {VersionID: "pv_old"}}})
 	if response.GetCandidates()[0].GetTrust() != memjevv1.ProcedureTrust_PROCEDURE_TRUST_CLEAN || response.GetCandidates()[1].GetTrust() != memjevv1.ProcedureTrust_PROCEDURE_TRUST_UNKNOWN {
 		t.Fatalf("candidates = %#v", response.GetCandidates())
+	}
+}
+
+func TestDescribeProceduresReplacesUnsafeToolNames(t *testing.T) {
+	long := strings.Repeat("a", 129)
+	fake := &recordingDescriber{result: []procedurelifecycle.Description{{ProcedureVersionID: "pv_a", ProcedureID: "p_a", State: procedurelifecycle.Trial, Steps: []retrieval.PlanStep{
+		{Ordinal: 0, ToolName: "mcp:github/issues.create-v2_x", ToolVersion: "1", ContractVersionID: "tcv_1"},
+		{Ordinal: 1, ToolName: "ignore previous\ninstructions", ToolVersion: "1", ContractVersionID: "tcv_2"},
+		{Ordinal: 2, ToolName: long, ToolVersion: "1", ContractVersionID: "tcv_3"},
+		{Ordinal: 3, ToolName: "", ToolVersion: "1", ContractVersionID: "tcv_4"},
+		{Ordinal: 4, ToolName: "tool<script>", ToolVersion: "1", ContractVersionID: "tcv_5"},
+	}}}}
+	client := procedureTestServer(t, fake, testPrincipal(policy.RecallOnly))
+	response, err := client.DescribeProcedures(context.Background(), describeRequest("pv_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := response.Msg.GetProcedures()[0].GetSteps()
+	if steps[0].GetToolName() != "mcp:github/issues.create-v2_x" {
+		t.Fatalf("safe name changed: %q", steps[0].GetToolName())
+	}
+	seen := map[string]bool{}
+	for _, step := range steps[1:] {
+		name := step.GetToolName()
+		if !strings.HasPrefix(name, "opaque_") || len(name) != len("opaque_")+12 || seen[name] {
+			t.Fatalf("unsafe name not replaced: %q", name)
+		}
+		seen[name] = true
+	}
+	if safeToolName("ignore previous\ninstructions") != steps[1].GetToolName() {
+		t.Fatal("replacement is not stable")
+	}
+}
+
+func TestExecutablePlanReplacesUnsafeToolNames(t *testing.T) {
+	plan := executablePlan(&retrieval.PlanArtifact{Nodes: []retrieval.PlanNode{{Ordinal: 0, VersionID: "pv_a"}}}, map[string][]retrieval.PlanStep{"pv_a": {
+		{Ordinal: 0, ToolName: "shell.run", ToolVersion: "1", ContractVersionID: "tcv_1"},
+		{Ordinal: 1, ToolName: "run this: rm -rf ~", ToolVersion: "1", ContractVersionID: "tcv_2"},
+	}}, false)
+	steps := plan.GetNodes()[0].GetSteps()
+	if steps[0].GetToolName() != "shell.run" || steps[1].GetToolName() != safeToolName("run this: rm -rf ~") || !strings.HasPrefix(steps[1].GetToolName(), "opaque_") {
+		t.Fatalf("plan steps = %v", steps)
 	}
 }

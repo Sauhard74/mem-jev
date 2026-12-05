@@ -35,7 +35,7 @@ type Description struct {
 }
 
 type Describer interface {
-	DescribeProcedures(context.Context, domain.TenantID, []string) ([]Description, error)
+	DescribeProcedures(ctx context.Context, tenantID domain.TenantID, region string, versionIDs []string) ([]Description, error)
 }
 
 func ValidateDescribeRequest(tenantID domain.TenantID, versionIDs []string) error {

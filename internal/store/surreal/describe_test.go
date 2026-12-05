@@ -57,7 +57,7 @@ func TestDescribeProceduresIsPerPersonReadOnlyAndMatchesLifecycleEvidence(t *tes
 
 	repository := NewLifecycleRepository(db)
 	before := tableCounts(t, db)
-	described, err := repository.DescribeProcedures(ctx, "tenant_a__alice", []string{alice.Version.ID, bob.Version.ID, "pv_missing"})
+	described, err := repository.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{alice.Version.ID, bob.Version.ID, "pv_missing"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,26 +98,26 @@ func TestDescribeProceduresIsPerPersonReadOnlyAndMatchesLifecycleEvidence(t *tes
 		}
 	}
 
-	bobView, err := repository.DescribeProcedures(ctx, "tenant_a__bob", []string{alice.Version.ID})
+	bobView, err := repository.DescribeProcedures(ctx, "tenant_a__bob", "local", []string{alice.Version.ID})
 	if err != nil || len(bobView) != 0 {
 		t.Fatalf("bob saw alice's procedure = %#v, %v", bobView, err)
 	}
-	missing, err := repository.DescribeProcedures(ctx, "tenant_a__bob", []string{"pv_never_existed"})
+	missing, err := repository.DescribeProcedures(ctx, "tenant_a__bob", "local", []string{"pv_never_existed"})
 	if err != nil || len(missing) != 0 {
 		t.Fatalf("missing = %#v, %v", missing, err)
 	}
-	bobOwn, err := repository.DescribeProcedures(ctx, "tenant_a__bob", []string{bob.Version.ID})
+	bobOwn, err := repository.DescribeProcedures(ctx, "tenant_a__bob", "local", []string{bob.Version.ID})
 	if err != nil || len(bobOwn) != 1 || bobOwn[0].Evidence.CausalSuccessCount != 1 || bobOwn[0].Evidence.CausalFailureCount != 0 {
 		t.Fatalf("bob own = %#v, %v", bobOwn, err)
 	}
-	if _, err := repository.DescribeProcedures(ctx, "", []string{alice.Version.ID}); err == nil {
+	if _, err := repository.DescribeProcedures(ctx, "", "local", []string{alice.Version.ID}); err == nil {
 		t.Fatal("empty scope accepted")
 	}
 	eleven := make([]string, 11)
 	for index := range eleven {
 		eleven[index] = alice.Version.ID + string(rune('a'+index))
 	}
-	if _, err := repository.DescribeProcedures(ctx, "tenant_a__alice", eleven); err == nil {
+	if _, err := repository.DescribeProcedures(ctx, "tenant_a__alice", "local", eleven); err == nil {
 		t.Fatal("eleven ids accepted")
 	}
 }
@@ -138,7 +138,7 @@ func TestDescribeProceduresReportsQuarantine(t *testing.T) {
 	if err := repository.QuarantineUnsafe(ctx, "tenant_a__alice", []string{alice.Version.ID}); err != nil {
 		t.Fatal(err)
 	}
-	described, err := repository.DescribeProcedures(ctx, "tenant_a__alice", []string{alice.Version.ID})
+	described, err := repository.DescribeProcedures(ctx, "tenant_a__alice", "local", []string{alice.Version.ID})
 	if err != nil || len(described) != 1 || described[0].State != lifecycle.Quarantined || described[0].Evidence.UnsafeOutcomeCount != 1 {
 		t.Fatalf("quarantined = %#v, %v", described, err)
 	}
