@@ -395,7 +395,7 @@ func TestTrialWithRevokedAndExpiredCreditReturnsToCandidate(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Second)
 	run, repository, manifest := trialWithCredit(t, base)
 	expireSeededCredit(t, run.db, run.versionID)
-	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	taintRun(t, run.db, "9", base.Add(-time.Hour))
 	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,32 @@ func TestTrialWithRevokedAndExpiredCreditReturnsToCandidate(t *testing.T) {
 	}
 }
 
-func TestRevocationBeforeTheTrialDecisionDoesNotDemoteOnLaterExpiry(t *testing.T) {
+func expireOneSeededCredit(t *testing.T, db *surrealdb.DB, versionID string) {
+	t.Helper()
+	if _, err := surrealdb.Query[any](context.Background(), db, `DELETE (SELECT id FROM outcome_credit WHERE tenant_id = "tenant_a" AND procedure_version_id = $version_id AND canonical_credit = "{}" LIMIT 1)`, map[string]any{"version_id": versionID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrialEnteredOnRevokedCreditDemotesAfterLaterDecisions(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireOneSeededCredit(t, run.db, run.versionID)
+	decisions, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(10*time.Second))
+	if err != nil || len(decisions) != 1 || decisions[0].NextState != lifecycle.Trial || decisions[0].CausalSuccessCount != 2 {
+		t.Fatalf("later decision = %#v, %v", decisions, err)
+	}
+	taintRun(t, run.db, "9", base.Add(-time.Hour))
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "candidate" {
+		t.Fatalf("trial entered on revoked credit stayed: %q", state)
+	}
+}
+
+func TestRevocationBeforeTrialEntryDoesNotDemoteOnLaterExpiry(t *testing.T) {
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Second)
 	run := newCreditedRun(t)
@@ -414,7 +439,7 @@ func TestRevocationBeforeTheTrialDecisionDoesNotDemoteOnLaterExpiry(t *testing.T
 	if _, err := run.outcomes.CommitOutcome(ctx, run.request); err != nil {
 		t.Fatal(err)
 	}
-	taintRun(t, run.db, "9", base)
+	taintRun(t, run.db, "9", base.Add(time.Hour))
 	repository := NewLifecycleRepository(run.db)
 	manifest, err := lifecycle.DefaultPolicy()
 	if err != nil {

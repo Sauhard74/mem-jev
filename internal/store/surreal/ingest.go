@@ -508,6 +508,11 @@ func revokeTaintedTraceCredit(ctx context.Context, tx *surrealdb.Transaction, te
 				return err
 			}
 		}
+		if row.VersionID != "" {
+			if err := execute(ctx, tx, "count revoked credit", `UPDATE procedure_version SET revoked_credit_count = (revoked_credit_count ?? 0) + 1 WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id`, map[string]any{"tenant_id": string(tenantID), "version_id": row.VersionID}); err != nil {
+				return err
+			}
+		}
 		id := store.CreditTaintedAuditEventID(tenantID, domain.OutcomeID(row.OutcomeID))
 		if err := execute(ctx, tx, "create tainted credit audit", "CREATE ONLY audit_event CONTENT $record", map[string]any{"record": map[string]any{
 			"tenant_id": string(tenantID), "audit_event_id": id, "event_type": "outcome_credit_revoked",

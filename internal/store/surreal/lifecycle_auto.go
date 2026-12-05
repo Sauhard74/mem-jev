@@ -75,6 +75,10 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 	if prior != lifecycle.Candidate && prior != lifecycle.Trial && prior != lifecycle.Active {
 		return lifecycle.Decision{}, false, nil
 	}
+	revokedCredit, err := r.revokedCreditCount(ctx, tenantID, versionID)
+	if err != nil {
+		return lifecycle.Decision{}, false, err
+	}
 	evidence, err := r.causalEvidence(ctx, tenantID, versionID, cutoff)
 	if err != nil {
 		return lifecycle.Decision{}, false, err
@@ -106,19 +110,19 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 			return lifecycle.Decision{}, false, err
 		}
 	}
-	priorSamples := uint64(0)
-	if headFound && last[0] != ^uint64(0) {
-		priorSamples = last[0] + last[1]
-	}
-	revoked := false
-	if prior == lifecycle.Trial && priorSamples >= manifest.TrialMinimumCausalSamples && samples < manifest.TrialMinimumCausalSamples {
-		if revoked, err = r.creditRevokedSince(ctx, tenantID, versionID, head.DecisionID); err != nil {
-			return lifecycle.Decision{}, false, err
+	entrySamples, revoked := uint64(0), false
+	if prior == lifecycle.Trial && samples < manifest.TrialMinimumCausalSamples {
+		entry, found, entryErr := r.trialEntry(ctx, tenantID, versionID, manifest.ID)
+		if entryErr != nil {
+			return lifecycle.Decision{}, false, entryErr
+		}
+		if found {
+			entrySamples, revoked = entry.Successes+entry.Failures, revokedCredit > entry.RevokedCredit
 		}
 	}
 	decision, err := lifecycle.Evaluate(lifecycle.EvaluationRequest{
 		TenantID: tenantID, ProcedureID: document.ProcedureID, ProcedureVersionID: versionID, PriorState: prior,
-		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff, PriorCausalSamples: priorSamples, CreditRevoked: revoked,
+		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff, PriorCausalSamples: entrySamples, CreditRevoked: revoked,
 	})
 	if err != nil {
 		return lifecycle.Decision{}, false, err
@@ -126,7 +130,7 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 	if headFound && decision.NextState == prior && last == [2]uint64{evidence.CausalSuccessCount, evidence.CausalFailureCount} {
 		return lifecycle.Decision{}, false, nil
 	}
-	_, err = r.Commit(ctx, lifecycle.Publication{Manifest: manifest, Decision: decision, SourceDocument: document, SourceEpoch: epoch})
+	_, err = r.Commit(ctx, lifecycle.Publication{Manifest: manifest, Decision: decision, SourceDocument: document, SourceEpoch: epoch, RevokedCredit: revokedCredit})
 	if errors.Is(err, lifecycle.ErrLifecycleConflict) || errors.Is(err, lifecycle.ErrChampionConflict) {
 		// Another evaluation or publish moved the procedure; the next pass
 		// re-reads it.
@@ -185,32 +189,44 @@ func (r *LifecycleRepository) trialStartedAt(ctx context.Context, tenantID domai
 	return started, nil
 }
 
-func (r *LifecycleRepository) creditRevokedSince(ctx context.Context, tenantID domain.TenantID, versionID, decisionID string) (bool, error) {
-	scope := map[string]any{"tenant_id": string(tenantID), "version_id": versionID, "decision_id": decisionID}
-	decided, err := surrealdb.Query[[]struct {
-		CreatedAt models.CustomDateTime `json:"created_at"`
-	}](ctx, r.db, `SELECT created_at FROM lifecycle_decision WHERE tenant_id = $tenant_id AND lifecycle_decision_id = $decision_id LIMIT 1`, scope)
+func (r *LifecycleRepository) revokedCreditCount(ctx context.Context, tenantID domain.TenantID, versionID string) (uint64, error) {
+	rows, err := surrealdb.Query[[]struct {
+		Revoked *uint64 `json:"revoked_credit_count"`
+	}](ctx, r.db, `SELECT revoked_credit_count FROM procedure_version WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id LIMIT 1`,
+		map[string]any{"tenant_id": string(tenantID), "version_id": versionID})
 	if err != nil {
-		return false, databaseFailure("read lifecycle decision time", err)
+		return 0, databaseFailure("read revoked credit count", err)
 	}
-	if decided == nil || len(*decided) == 0 || len((*decided)[0].Result) == 0 {
-		return false, nil
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Revoked == nil {
+		return 0, nil
 	}
-	outcomes, err := surrealdb.Query[[]string](ctx, r.db, `SELECT VALUE outcome_id FROM outcome_credit WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id AND credit_class = "unattributable" AND reason_codes CONTAINS "tainted_trace"`, scope)
+	return *(*rows)[0].Result[0].Revoked, nil
+}
+
+type trialEntryDecision struct {
+	Successes, Failures, RevokedCredit uint64
+}
+
+func (r *LifecycleRepository) trialEntry(ctx context.Context, tenantID domain.TenantID, versionID, manifestID string) (trialEntryDecision, bool, error) {
+	rows, err := surrealdb.Query[[]struct {
+		Successes     uint64  `json:"causal_success_count"`
+		Failures      uint64  `json:"causal_failure_count"`
+		RevokedCredit *uint64 `json:"revoked_credit_count"`
+		Epoch         *uint64 `json:"projection_epoch"`
+	}](ctx, r.db, `SELECT causal_success_count, causal_failure_count, revoked_credit_count, projection_epoch FROM lifecycle_decision WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id AND lifecycle_policy_manifest_id = $manifest_id AND next_state = "trial" AND prior_state != "trial" ORDER BY projection_epoch DESC LIMIT 1`,
+		map[string]any{"tenant_id": string(tenantID), "version_id": versionID, "manifest_id": manifestID})
 	if err != nil {
-		return false, databaseFailure("read revoked outcome credit", err)
+		return trialEntryDecision{}, false, databaseFailure("read trial entry decision", err)
 	}
-	if outcomes == nil || len(*outcomes) == 0 || len((*outcomes)[0].Result) == 0 {
-		return false, nil
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 {
+		return trialEntryDecision{}, false, nil
 	}
-	scope["outcome_ids"], scope["since"] = (*outcomes)[0].Result, (*decided)[0].Result[0].CreatedAt
-	revocations, err := surrealdb.Query[[]struct {
-		Count int `json:"count"`
-	}](ctx, r.db, `SELECT count() AS count FROM audit_event WHERE tenant_id = $tenant_id AND subject_id IN $outcome_ids AND event_type = "outcome_credit_revoked" AND created_at >= $since GROUP ALL`, scope)
-	if err != nil {
-		return false, databaseFailure("read outcome credit revocations", err)
+	row := (*rows)[0].Result[0]
+	entry := trialEntryDecision{Successes: row.Successes, Failures: row.Failures}
+	if row.RevokedCredit != nil {
+		entry.RevokedCredit = *row.RevokedCredit
 	}
-	return revocations != nil && len(*revocations) > 0 && len((*revocations)[0].Result) > 0 && (*revocations)[0].Result[0].Count > 0, nil
+	return entry, true, nil
 }
 
 func (r *LifecycleRepository) decisionCounts(ctx context.Context, tenantID domain.TenantID, decisionID string) ([2]uint64, error) {
