@@ -82,6 +82,7 @@ func TestUntaggedTraceHasNoTrust(t *testing.T) {
 func TestProcedureProvenanceKeepsTheLeastTrustedTeacher(t *testing.T) {
 	ctx := context.Background()
 	db := projectionDatabase(t)
+	seedProjectionOutcomes(t, db)
 	seedScopeOutcomes(t, db, "tenant_a__alice")
 	first := storetest.ValidProjectionForTenant(t, "tenant_a__alice", 1, false)
 	cleanDocument, err := retrieval.ReviseTrust(first.RetrievalDocument, domain.TrustClean)

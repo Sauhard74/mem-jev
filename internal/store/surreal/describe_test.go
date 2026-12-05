@@ -32,6 +32,7 @@ func tableCounts(t *testing.T, db *surrealdb.DB) map[string]int {
 func TestDescribeProceduresIsPerPersonReadOnlyAndMatchesLifecycleEvidence(t *testing.T) {
 	ctx := context.Background()
 	db := projectionDatabase(t)
+	seedProjectionOutcomes(t, db)
 	seedScopeOutcomes(t, db, "tenant_a__alice")
 	seedScopeOutcomes(t, db, "tenant_a__bob")
 	alice := storetest.ValidProjectionForTenant(t, "tenant_a__alice", 1, false)
@@ -124,6 +125,7 @@ func TestDescribeProceduresIsPerPersonReadOnlyAndMatchesLifecycleEvidence(t *tes
 func TestDescribeProceduresReportsQuarantine(t *testing.T) {
 	ctx := context.Background()
 	db := projectionDatabase(t)
+	seedProjectionOutcomes(t, db)
 	seedScopeOutcomes(t, db, "tenant_a__alice")
 	alice := storetest.ValidProjectionForTenant(t, "tenant_a__alice", 1, false)
 	if _, err := NewProjectionRepository(db).Publish(ctx, alice); err != nil {
