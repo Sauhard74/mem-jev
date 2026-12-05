@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	dbmigrations "github.com/sauhard74/mem-jev/db/migrations"
 	memjevv1 "github.com/sauhard74/mem-jev/gen/memjev/v1"
 	"github.com/sauhard74/mem-jev/internal/credit"
 	"github.com/sauhard74/mem-jev/internal/domain"
@@ -457,5 +458,93 @@ func TestRevocationBeforeTrialEntryDoesNotDemoteOnLaterExpiry(t *testing.T) {
 	}
 	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
 		t.Fatalf("an earlier revocation demoted the trial on expiry: %q", state)
+	}
+}
+
+func clearRevokedCreditCounts(t *testing.T, db *surrealdb.DB) {
+	t.Helper()
+	if _, err := surrealdb.Query[any](context.Background(), db, `UPDATE procedure_version SET revoked_credit_count = NONE`, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func applyRevokedCreditBackfill(t *testing.T, db *surrealdb.DB) {
+	t.Helper()
+	statements, err := dbmigrations.Files.ReadFile("0019_revoked_credit_backfill.surql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := surrealdb.Query[any](context.Background(), db, string(statements), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range *results {
+		if result.Error != nil {
+			t.Fatalf("backfill: %v", result.Error)
+		}
+	}
+}
+
+func storedRevokedCreditCount(t *testing.T, db *surrealdb.DB, versionID string) *uint64 {
+	t.Helper()
+	count, counted, err := NewLifecycleRepository(db).revokedCreditCount(context.Background(), "tenant_a", versionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !counted {
+		return nil
+	}
+	return &count
+}
+
+func TestBackfilledRevocationsDemoteATrial(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireSeededCredit(t, run.db, run.versionID)
+	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	clearRevokedCreditCounts(t, run.db)
+	applyRevokedCreditBackfill(t, run.db)
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count == nil || *count != 1 {
+		t.Fatalf("backfilled count = %v", count)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "candidate" {
+		t.Fatalf("backfilled revocation kept the trial: %q", state)
+	}
+}
+
+func TestUncountedRevocationsFallBackToTheAuditTrail(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireSeededCredit(t, run.db, run.versionID)
+	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	clearRevokedCreditCounts(t, run.db)
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "candidate" {
+		t.Fatalf("uncounted revocation kept the trial: %q", state)
+	}
+}
+
+func TestBackfillLeavesAnExpiredOnlyTrialInPlace(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run, repository, manifest := trialWithCredit(t, base)
+	expireSeededCredit(t, run.db, run.versionID)
+	clearRevokedCreditCounts(t, run.db)
+	applyRevokedCreditBackfill(t, run.db)
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count != nil {
+		t.Fatalf("backfill counted a version with no revocations: %d", *count)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("expired credit demoted the trial after backfill: %q", state)
 	}
 }
