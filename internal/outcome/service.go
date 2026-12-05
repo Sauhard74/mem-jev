@@ -59,7 +59,13 @@ type Attribution struct {
 	Rules      credit.RuleManifest
 	// Quarantine, when set, applies an unsafe outcome to the plan's procedures
 	// before the outcome is acknowledged, so retrieval stops serving them.
-	Quarantine Quarantiner
+	Quarantine   Quarantiner
+	Trust        TraceTrustReader
+	RequireTrust bool
+}
+
+type TraceTrustReader interface {
+	TraceTrust(ctx context.Context, tenantID domain.TenantID, traceID domain.TraceID) (domain.Trust, error)
 }
 
 // Quarantiner moves procedure versions with recorded unsafe outcomes out of
@@ -143,7 +149,15 @@ func (s *Service) Record(ctx context.Context, command Command) (Result, error) {
 		if findErr != nil {
 			return Result{}, fmt.Errorf("resolve injected plan: %w", findErr)
 		}
-		assigned, assignErr := credit.Assign(credit.AssignmentRequest{Manifest: s.attribution.Rules, Selection: selected, Outcome: canonicalOutcome, Evaluation: evaluation, InjectionID: canonicalOutcome.InjectionID, TaskExecutionID: canonicalOutcome.TaskExecutionID, Now: s.clock().UTC()})
+		trust := domain.TrustUnknown
+		if s.attribution.Trust != nil {
+			read, trustErr := s.attribution.Trust.TraceTrust(ctx, command.Principal.TenantID, canonicalOutcome.TraceID)
+			if trustErr != nil {
+				return Result{}, fmt.Errorf("read trace trust: %w", trustErr)
+			}
+			trust = read
+		}
+		assigned, assignErr := credit.Assign(credit.AssignmentRequest{Manifest: s.attribution.Rules, Selection: selected, Outcome: canonicalOutcome, Evaluation: evaluation, InjectionID: canonicalOutcome.InjectionID, TaskExecutionID: canonicalOutcome.TaskExecutionID, Now: s.clock().UTC(), TraceTrust: trust, RequireTrust: s.attribution.RequireTrust})
 		if assignErr != nil {
 			return Result{}, fmt.Errorf("attribute outcome: %w", ErrInvalidCommand)
 		}

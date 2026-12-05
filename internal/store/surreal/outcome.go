@@ -467,3 +467,19 @@ func (r *OutcomeRepository) OutcomeCounts(ctx context.Context) (store.OutcomeCou
 	}
 	return counts, nil
 }
+
+func (r *OutcomeRepository) TraceTrust(ctx context.Context, tenantID domain.TenantID, traceID domain.TraceID) (domain.Trust, error) {
+	if r == nil || r.db == nil {
+		return domain.TrustUnknown, errors.New("outcome repository is not configured")
+	}
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, r.db, "SELECT trust FROM trace_run WHERE tenant_id = $tenant_id AND trace_id = $trace_id LIMIT 1", map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
+	if err != nil {
+		return domain.TrustUnknown, databaseFailure("read trace trust", err)
+	}
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Trust == nil {
+		return domain.TrustUnknown, nil
+	}
+	return domain.StoredTrust(*(*rows)[0].Result[0].Trust), nil
+}

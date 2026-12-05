@@ -132,6 +132,11 @@ func (r *IngestRepository) commitOnce(ctx context.Context, request store.CommitI
 		return store.IngestReceipt{}, err
 	}
 	if traceFound {
+		if request.Trust == domain.TrustTainted {
+			if err := execute(ctx, tx, "mark trace tainted", `UPDATE trace_run SET trust = "tainted" WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, map[string]any{"tenant_id": string(request.TenantID), "trace_id": string(request.Batch.Trace.ID)}); err != nil {
+				return store.IngestReceipt{}, err
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return store.IngestReceipt{}, fmt.Errorf("commit aggregate reuse receipt: %w", err)
 		}
@@ -249,7 +254,7 @@ func createReceipt(ctx context.Context, tx *surrealdb.Transaction, request store
 }
 
 func createTrace(ctx context.Context, tx *surrealdb.Transaction, request store.CommitIngestRequest, createdAt time.Time) error {
-	return execute(ctx, tx, "create trace run", "CREATE ONLY trace_run CONTENT $record", map[string]any{"record": map[string]any{
+	record := map[string]any{
 		"tenant_id":      string(request.TenantID),
 		"trace_id":       string(request.Batch.Trace.ID),
 		"event_count":    len(request.Batch.Events),
@@ -257,7 +262,11 @@ func createTrace(ctx context.Context, tx *surrealdb.Transaction, request store.C
 		"created_at":     createdAt,
 		"schema_version": request.Batch.SchemaVersion,
 		"content_hash":   store.TraceContentHash(request.Batch.Trace.ID),
-	}})
+	}
+	if request.Trust != domain.TrustUnknown {
+		record["trust"] = string(request.Trust)
+	}
+	return execute(ctx, tx, "create trace run", "CREATE ONLY trace_run CONTENT $record", map[string]any{"record": record})
 }
 
 func createArchive(ctx context.Context, tx *surrealdb.Transaction, request store.CommitIngestRequest, createdAt time.Time) error {

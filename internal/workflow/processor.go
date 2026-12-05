@@ -43,6 +43,7 @@ type LoadedSource struct {
 	Batch         domain.CanonicalBatch `json:"batch"`
 	ArchiveHash   string                `json:"archive_hash"`
 	Outcome       *StoredOutcome        `json:"outcome,omitempty"`
+	Trust         domain.Trust          `json:"trust,omitempty"`
 }
 
 type SourceLoader interface {
@@ -203,6 +204,9 @@ func (p *Processor) Load(ctx context.Context, request StageRequest) (StageResult
 		}
 		if request.Input.JobType == store.OutboxJobSynthesizeOutcome && (source.Outcome == nil || source.Outcome.ID != request.Input.OutcomeID || source.Outcome.ContentHash != request.Input.ContentHash) {
 			return nil, "", "", &StageError{Code: "invalid_input", Err: ErrInvalidStartRequest}
+		}
+		if source.Trust == domain.TrustTainted {
+			return map[string]string{"trust": string(domain.TrustTainted)}, StageStatusTerminal, "tainted_trace", nil
 		}
 		return source, StageStatusReady, "", nil
 	})
@@ -405,7 +409,7 @@ func servingMetadata(source LoadedSource, graph synthesis.Graph, result synthesi
 		TaskText: task, Harness: retrieval.Harness{Name: source.Batch.Trace.Harness, Version: source.Batch.Trace.HarnessVersion},
 		Environment: environment, Resources: resourceList, Effects: effectList, RiskClass: string(risk),
 		VerificationStrength: verificationStrength(source.Outcome), LearnedWithRecallConsent: config.LearnedWithRecallConsent,
-		ResidencyRegion: config.ResidencyRegion,
+		ResidencyRegion: config.ResidencyRegion, Trust: servingTrust(source.Trust),
 	}
 }
 
@@ -690,3 +694,10 @@ func contains(values []string, want string) bool {
 }
 
 var _ StageProcessor = (*Processor)(nil)
+
+func servingTrust(trust domain.Trust) domain.Trust {
+	if trust == domain.TrustClean {
+		return domain.TrustClean
+	}
+	return domain.TrustUnknown
+}

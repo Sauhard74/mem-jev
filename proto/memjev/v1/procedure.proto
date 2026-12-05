@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package memjev.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "memjev/v1/common.proto";
+import "memjev/v1/retrieval.proto";
+
+message DescribeProceduresRequest {
+  repeated string procedure_version_ids = 1 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 10
+    unique: true
+    items: {
+      string: {min_len: 1, max_len: 128}
+    }
+  }];
+}
+
+message ProcedureEvidence {
+  uint64 causal_success_count = 1;
+  uint64 causal_failure_count = 2;
+  uint64 associated_success_count = 3;
+  uint64 associated_failure_count = 4;
+  uint64 unsafe_outcome_count = 5;
+  uint32 wilson_lower_bound_ppm = 6;
+  google.protobuf.Timestamp latest_causal_success_at = 7;
+  google.protobuf.Timestamp latest_failure_at = 8;
+}
+
+message ProcedureDescription {
+  string procedure_version_id = 1;
+  string procedure_id = 2;
+  CandidateLifecycle lifecycle = 3;
+  bool quarantined = 4;
+  bool retired = 5;
+  bool observed_end_to_end = 6;
+  repeated ProcedurePlanStep steps = 7;
+  ProcedureEvidence evidence = 8;
+  ProcedureTrust trust = 9;
+}
+
+message DescribeProceduresResponse {
+  repeated ProcedureDescription procedures = 1;
+}
+
+service ProcedureService {
+  rpc DescribeProcedures(DescribeProceduresRequest) returns (DescribeProceduresResponse) {}
+}

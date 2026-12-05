@@ -68,11 +68,15 @@ func (s *Service) Ingest(ctx context.Context, command Command) (Result, error) {
 	if err := policy.AuthorizeIngest(command.Principal.Consent); err != nil {
 		return Result{}, operationError("authorize ingest", err)
 	}
-	if err := contracts.ValidateIngest(command.Request); err != nil {
+	request, trust, err := ExtractTrust(command.Request)
+	if err != nil {
+		return Result{}, operationError("read trace trust", ErrInvalidTrace)
+	}
+	if err := contracts.ValidateIngest(request); err != nil {
 		return Result{}, operationError("validate trace", ErrInvalidTrace)
 	}
 	sanitizeCtx, sanitizeSpan := observability.StartSpan(ctx, "ingest.sanitize")
-	clean, report, err := Sanitize(command.Request, s.policy)
+	clean, report, err := Sanitize(request, s.policy)
 	sanitizeSpan.End()
 	if err != nil {
 		return Result{}, operationError("sanitize trace", err)
@@ -109,6 +113,7 @@ func (s *Service) Ingest(ctx context.Context, command Command) (Result, error) {
 		IdempotencyKeyHash: command.IdempotencyKeyHash,
 		Batch:              batch,
 		Archive:            object,
+		Trust:              trust,
 	})
 	commitSpan.End()
 	if err != nil {

@@ -18,6 +18,8 @@ type AssignmentRequest struct {
 	InjectionID     string
 	TaskExecutionID string
 	Now             time.Time
+	TraceTrust      domain.Trust
+	RequireTrust    bool
 }
 
 func Assign(request AssignmentRequest) (Record, error) {
@@ -55,6 +57,14 @@ func Assign(request AssignmentRequest) (Record, error) {
 	}
 	if request.Evaluation.State == domain.OutcomeStateVerifiedSuccess && !goalSatisfied || request.Evaluation.State == domain.OutcomeStateVerifiedFailure && !goalFailed {
 		reasons = append(reasons, "goal_evidence_missing")
+	}
+	if !request.TraceTrust.Creditable(request.RequireTrust) {
+		class = Unattributable
+		if request.TraceTrust == domain.TrustTainted {
+			reasons = append(reasons, "tainted_trace")
+		} else {
+			reasons = append(reasons, "untrusted_trace")
+		}
 	}
 	procedureVersionID := ""
 	if (class == CausalSuccess || class == CausalFailure) && len(request.Selection.Plan.Nodes) == 1 {

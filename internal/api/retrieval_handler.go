@@ -78,7 +78,7 @@ func (h *retrievalHandler) ExplainRetrieval(ctx context.Context, request *connec
 func retrieveResponse(result retrieval.ServiceResponse) *memjevv1.RetrieveResponse {
 	candidates := make([]*memjevv1.RetrievalCandidate, len(result.Candidates))
 	for index, item := range result.Candidates {
-		candidates[index] = &memjevv1.RetrievalCandidate{ProcedureVersionId: item.VersionID, ProcedureId: item.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: lifecycle(item.Lifecycle), ObservedEndToEnd: item.ObservedEndToEnd, AdvisoryOnly: item.AdvisoryOnly}
+		candidates[index] = &memjevv1.RetrievalCandidate{ProcedureVersionId: item.VersionID, ProcedureId: item.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: lifecycle(item.Lifecycle), ObservedEndToEnd: item.ObservedEndToEnd, AdvisoryOnly: item.AdvisoryOnly, Trust: procedureTrust(item.Trust)}
 	}
 	return &memjevv1.RetrieveResponse{RetrievalRunId: result.RunID, Disposition: disposition(result.Disposition), Candidates: candidates, AbstentionCode: result.DecisionCode, Provenance: provenance(result.Snapshot, result.QueryHash, result.Degraded, result.EnhancementDegraded, result.Approximate), Plan: executablePlan(result.Plan, result.PlanSteps, result.PlanAdvisoryOnly)}
 }
@@ -216,4 +216,11 @@ func lifecycle(value string) memjevv1.CandidateLifecycle {
 	default:
 		return memjevv1.CandidateLifecycle_CANDIDATE_LIFECYCLE_UNSPECIFIED
 	}
+}
+
+func procedureTrust(value domain.Trust) memjevv1.ProcedureTrust {
+	if value == domain.TrustClean {
+		return memjevv1.ProcedureTrust_PROCEDURE_TRUST_CLEAN
+	}
+	return memjevv1.ProcedureTrust_PROCEDURE_TRUST_UNKNOWN
 }

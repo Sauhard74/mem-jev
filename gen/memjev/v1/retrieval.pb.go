@@ -22,6 +22,55 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type ProcedureTrust int32
+
+const (
+	ProcedureTrust_PROCEDURE_TRUST_UNSPECIFIED ProcedureTrust = 0
+	ProcedureTrust_PROCEDURE_TRUST_CLEAN       ProcedureTrust = 1
+	ProcedureTrust_PROCEDURE_TRUST_UNKNOWN     ProcedureTrust = 2
+)
+
+// Enum value maps for ProcedureTrust.
+var (
+	ProcedureTrust_name = map[int32]string{
+		0: "PROCEDURE_TRUST_UNSPECIFIED",
+		1: "PROCEDURE_TRUST_CLEAN",
+		2: "PROCEDURE_TRUST_UNKNOWN",
+	}
+	ProcedureTrust_value = map[string]int32{
+		"PROCEDURE_TRUST_UNSPECIFIED": 0,
+		"PROCEDURE_TRUST_CLEAN":       1,
+		"PROCEDURE_TRUST_UNKNOWN":     2,
+	}
+)
+
+func (x ProcedureTrust) Enum() *ProcedureTrust {
+	p := new(ProcedureTrust)
+	*p = x
+	return p
+}
+
+func (x ProcedureTrust) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProcedureTrust) Descriptor() protoreflect.EnumDescriptor {
+	return file_memjev_v1_retrieval_proto_enumTypes[0].Descriptor()
+}
+
+func (ProcedureTrust) Type() protoreflect.EnumType {
+	return &file_memjev_v1_retrieval_proto_enumTypes[0]
+}
+
+func (x ProcedureTrust) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProcedureTrust.Descriptor instead.
+func (ProcedureTrust) EnumDescriptor() ([]byte, []int) {
+	return file_memjev_v1_retrieval_proto_rawDescGZIP(), []int{0}
+}
+
 type PlanNoveltyClass int32
 
 const (
@@ -64,11 +113,11 @@ func (x PlanNoveltyClass) String() string {
 }
 
 func (PlanNoveltyClass) Descriptor() protoreflect.EnumDescriptor {
-	return file_memjev_v1_retrieval_proto_enumTypes[0].Descriptor()
+	return file_memjev_v1_retrieval_proto_enumTypes[1].Descriptor()
 }
 
 func (PlanNoveltyClass) Type() protoreflect.EnumType {
-	return &file_memjev_v1_retrieval_proto_enumTypes[0]
+	return &file_memjev_v1_retrieval_proto_enumTypes[1]
 }
 
 func (x PlanNoveltyClass) Number() protoreflect.EnumNumber {
@@ -77,7 +126,7 @@ func (x PlanNoveltyClass) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PlanNoveltyClass.Descriptor instead.
 func (PlanNoveltyClass) EnumDescriptor() ([]byte, []int) {
-	return file_memjev_v1_retrieval_proto_rawDescGZIP(), []int{0}
+	return file_memjev_v1_retrieval_proto_rawDescGZIP(), []int{1}
 }
 
 type AvailableTool struct {
@@ -429,6 +478,7 @@ type RetrievalCandidate struct {
 	Lifecycle          CandidateLifecycle     `protobuf:"varint,5,opt,name=lifecycle,proto3,enum=memjev.v1.CandidateLifecycle" json:"lifecycle,omitempty"`
 	ObservedEndToEnd   bool                   `protobuf:"varint,6,opt,name=observed_end_to_end,json=observedEndToEnd,proto3" json:"observed_end_to_end,omitempty"`
 	AdvisoryOnly       bool                   `protobuf:"varint,7,opt,name=advisory_only,json=advisoryOnly,proto3" json:"advisory_only,omitempty"`
+	Trust              ProcedureTrust         `protobuf:"varint,8,opt,name=trust,proto3,enum=memjev.v1.ProcedureTrust" json:"trust,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -510,6 +560,13 @@ func (x *RetrievalCandidate) GetAdvisoryOnly() bool {
 		return x.AdvisoryOnly
 	}
 	return false
+}
+
+func (x *RetrievalCandidate) GetTrust() ProcedureTrust {
+	if x != nil {
+		return x.Trust
+	}
+	return ProcedureTrust_PROCEDURE_TRUST_UNSPECIFIED
 }
 
 type RetrievalProvenance struct {
@@ -1748,7 +1805,7 @@ const file_memjev_v1_retrieval_proto_rawDesc = "" +
 	"\rlatency_class\x18\t \x01(\x0e2\x17.memjev.v1.LatencyClassB\n" +
 	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\flatencyClass\x120\n" +
 	"\x0emax_candidates\x18\n" +
-	" \x01(\rB\t\xbaH\x06*\x04\x18d(\x01R\rmaxCandidates\"\xaf\x02\n" +
+	" \x01(\rB\t\xbaH\x06*\x04\x18d(\x01R\rmaxCandidates\"\xe0\x02\n" +
 	"\x12RetrievalCandidate\x120\n" +
 	"\x14procedure_version_id\x18\x01 \x01(\tR\x12procedureVersionId\x12!\n" +
 	"\fprocedure_id\x18\x02 \x01(\tR\vprocedureId\x12\x1f\n" +
@@ -1757,7 +1814,8 @@ const file_memjev_v1_retrieval_proto_rawDesc = "" +
 	"\x04rank\x18\x04 \x01(\rR\x04rank\x12;\n" +
 	"\tlifecycle\x18\x05 \x01(\x0e2\x1d.memjev.v1.CandidateLifecycleR\tlifecycle\x12-\n" +
 	"\x13observed_end_to_end\x18\x06 \x01(\bR\x10observedEndToEnd\x12#\n" +
-	"\radvisory_only\x18\a \x01(\bR\fadvisoryOnly\"\xf4\x02\n" +
+	"\radvisory_only\x18\a \x01(\bR\fadvisoryOnly\x12/\n" +
+	"\x05trust\x18\b \x01(\x0e2\x19.memjev.v1.ProcedureTrustR\x05trust\"\xf4\x02\n" +
 	"\x13RetrievalProvenance\x12)\n" +
 	"\x10projection_epoch\x18\x01 \x01(\x04R\x0fprojectionEpoch\x12\x1d\n" +
 	"\n" +
@@ -1875,7 +1933,11 @@ const file_memjev_v1_retrieval_proto_rawDesc = "" +
 	"candidates\x18\x05 \x03(\v2\x1f.memjev.v1.CandidateExplanationR\n" +
 	"candidates\x12O\n" +
 	"\x11composition_edges\x18\x06 \x03(\v2\".memjev.v1.ProcedurePlanDependencyR\x10compositionEdges\x128\n" +
-	"\tplan_gaps\x18\a \x03(\v2\x1b.memjev.v1.ProcedurePlanGapR\bplanGaps*\xd7\x01\n" +
+	"\tplan_gaps\x18\a \x03(\v2\x1b.memjev.v1.ProcedurePlanGapR\bplanGaps*i\n" +
+	"\x0eProcedureTrust\x12\x1f\n" +
+	"\x1bPROCEDURE_TRUST_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15PROCEDURE_TRUST_CLEAN\x10\x01\x12\x1b\n" +
+	"\x17PROCEDURE_TRUST_UNKNOWN\x10\x02*\xd7\x01\n" +
 	"\x10PlanNoveltyClass\x12\"\n" +
 	"\x1ePLAN_NOVELTY_CLASS_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18PLAN_NOVELTY_CLASS_EXACT\x10\x01\x12\"\n" +
@@ -1901,71 +1963,73 @@ func file_memjev_v1_retrieval_proto_rawDescGZIP() []byte {
 	return file_memjev_v1_retrieval_proto_rawDescData
 }
 
-var file_memjev_v1_retrieval_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_memjev_v1_retrieval_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_memjev_v1_retrieval_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_memjev_v1_retrieval_proto_goTypes = []any{
-	(PlanNoveltyClass)(0),            // 0: memjev.v1.PlanNoveltyClass
-	(*AvailableTool)(nil),            // 1: memjev.v1.AvailableTool
-	(*HarnessIdentity)(nil),          // 2: memjev.v1.HarnessIdentity
-	(*QueryFact)(nil),                // 3: memjev.v1.QueryFact
-	(*AccessibleResource)(nil),       // 4: memjev.v1.AccessibleResource
-	(*RetrieveRequest)(nil),          // 5: memjev.v1.RetrieveRequest
-	(*RetrievalCandidate)(nil),       // 6: memjev.v1.RetrievalCandidate
-	(*RetrievalProvenance)(nil),      // 7: memjev.v1.RetrievalProvenance
-	(*ProcedurePlanStep)(nil),        // 8: memjev.v1.ProcedurePlanStep
-	(*ProcedurePlanNode)(nil),        // 9: memjev.v1.ProcedurePlanNode
-	(*ProcedurePlanDependency)(nil),  // 10: memjev.v1.ProcedurePlanDependency
-	(*ProcedureParallelGroup)(nil),   // 11: memjev.v1.ProcedureParallelGroup
-	(*ProcedurePlanGap)(nil),         // 12: memjev.v1.ProcedurePlanGap
-	(*ProcedurePlanProvenance)(nil),  // 13: memjev.v1.ProcedurePlanProvenance
-	(*ExecutableProcedurePlan)(nil),  // 14: memjev.v1.ExecutableProcedurePlan
-	(*RetrieveResponse)(nil),         // 15: memjev.v1.RetrieveResponse
-	(*ExplainRetrievalRequest)(nil),  // 16: memjev.v1.ExplainRetrievalRequest
-	(*ExplanationFact)(nil),          // 17: memjev.v1.ExplanationFact
-	(*CandidateExplanation)(nil),     // 18: memjev.v1.CandidateExplanation
-	(*RankedFeature)(nil),            // 19: memjev.v1.RankedFeature
-	(*ExplainRetrievalResponse)(nil), // 20: memjev.v1.ExplainRetrievalResponse
-	(RiskClass)(0),                   // 21: memjev.v1.RiskClass
-	(LatencyClass)(0),                // 22: memjev.v1.LatencyClass
-	(CandidateLifecycle)(0),          // 23: memjev.v1.CandidateLifecycle
-	(RetrievalDisposition)(0),        // 24: memjev.v1.RetrievalDisposition
+	(ProcedureTrust)(0),              // 0: memjev.v1.ProcedureTrust
+	(PlanNoveltyClass)(0),            // 1: memjev.v1.PlanNoveltyClass
+	(*AvailableTool)(nil),            // 2: memjev.v1.AvailableTool
+	(*HarnessIdentity)(nil),          // 3: memjev.v1.HarnessIdentity
+	(*QueryFact)(nil),                // 4: memjev.v1.QueryFact
+	(*AccessibleResource)(nil),       // 5: memjev.v1.AccessibleResource
+	(*RetrieveRequest)(nil),          // 6: memjev.v1.RetrieveRequest
+	(*RetrievalCandidate)(nil),       // 7: memjev.v1.RetrievalCandidate
+	(*RetrievalProvenance)(nil),      // 8: memjev.v1.RetrievalProvenance
+	(*ProcedurePlanStep)(nil),        // 9: memjev.v1.ProcedurePlanStep
+	(*ProcedurePlanNode)(nil),        // 10: memjev.v1.ProcedurePlanNode
+	(*ProcedurePlanDependency)(nil),  // 11: memjev.v1.ProcedurePlanDependency
+	(*ProcedureParallelGroup)(nil),   // 12: memjev.v1.ProcedureParallelGroup
+	(*ProcedurePlanGap)(nil),         // 13: memjev.v1.ProcedurePlanGap
+	(*ProcedurePlanProvenance)(nil),  // 14: memjev.v1.ProcedurePlanProvenance
+	(*ExecutableProcedurePlan)(nil),  // 15: memjev.v1.ExecutableProcedurePlan
+	(*RetrieveResponse)(nil),         // 16: memjev.v1.RetrieveResponse
+	(*ExplainRetrievalRequest)(nil),  // 17: memjev.v1.ExplainRetrievalRequest
+	(*ExplanationFact)(nil),          // 18: memjev.v1.ExplanationFact
+	(*CandidateExplanation)(nil),     // 19: memjev.v1.CandidateExplanation
+	(*RankedFeature)(nil),            // 20: memjev.v1.RankedFeature
+	(*ExplainRetrievalResponse)(nil), // 21: memjev.v1.ExplainRetrievalResponse
+	(RiskClass)(0),                   // 22: memjev.v1.RiskClass
+	(LatencyClass)(0),                // 23: memjev.v1.LatencyClass
+	(CandidateLifecycle)(0),          // 24: memjev.v1.CandidateLifecycle
+	(RetrievalDisposition)(0),        // 25: memjev.v1.RetrievalDisposition
 }
 var file_memjev_v1_retrieval_proto_depIdxs = []int32{
-	1,  // 0: memjev.v1.RetrieveRequest.tools:type_name -> memjev.v1.AvailableTool
-	2,  // 1: memjev.v1.RetrieveRequest.harness:type_name -> memjev.v1.HarnessIdentity
-	3,  // 2: memjev.v1.RetrieveRequest.environment:type_name -> memjev.v1.QueryFact
-	4,  // 3: memjev.v1.RetrieveRequest.resources:type_name -> memjev.v1.AccessibleResource
-	3,  // 4: memjev.v1.RetrieveRequest.constraints:type_name -> memjev.v1.QueryFact
-	21, // 5: memjev.v1.RetrieveRequest.risk_class:type_name -> memjev.v1.RiskClass
-	22, // 6: memjev.v1.RetrieveRequest.latency_class:type_name -> memjev.v1.LatencyClass
-	23, // 7: memjev.v1.RetrievalCandidate.lifecycle:type_name -> memjev.v1.CandidateLifecycle
-	8,  // 8: memjev.v1.ProcedurePlanNode.steps:type_name -> memjev.v1.ProcedurePlanStep
-	9,  // 9: memjev.v1.ExecutableProcedurePlan.nodes:type_name -> memjev.v1.ProcedurePlanNode
-	10, // 10: memjev.v1.ExecutableProcedurePlan.dependencies:type_name -> memjev.v1.ProcedurePlanDependency
-	11, // 11: memjev.v1.ExecutableProcedurePlan.parallel_groups:type_name -> memjev.v1.ProcedureParallelGroup
-	12, // 12: memjev.v1.ExecutableProcedurePlan.gaps:type_name -> memjev.v1.ProcedurePlanGap
-	0,  // 13: memjev.v1.ExecutableProcedurePlan.novelty_class:type_name -> memjev.v1.PlanNoveltyClass
-	13, // 14: memjev.v1.ExecutableProcedurePlan.provenance:type_name -> memjev.v1.ProcedurePlanProvenance
-	24, // 15: memjev.v1.RetrieveResponse.disposition:type_name -> memjev.v1.RetrievalDisposition
-	6,  // 16: memjev.v1.RetrieveResponse.candidates:type_name -> memjev.v1.RetrievalCandidate
-	7,  // 17: memjev.v1.RetrieveResponse.provenance:type_name -> memjev.v1.RetrievalProvenance
-	14, // 18: memjev.v1.RetrieveResponse.plan:type_name -> memjev.v1.ExecutableProcedurePlan
-	17, // 19: memjev.v1.CandidateExplanation.facts:type_name -> memjev.v1.ExplanationFact
-	19, // 20: memjev.v1.CandidateExplanation.semantic_features:type_name -> memjev.v1.RankedFeature
-	24, // 21: memjev.v1.ExplainRetrievalResponse.disposition:type_name -> memjev.v1.RetrievalDisposition
-	7,  // 22: memjev.v1.ExplainRetrievalResponse.provenance:type_name -> memjev.v1.RetrievalProvenance
-	18, // 23: memjev.v1.ExplainRetrievalResponse.candidates:type_name -> memjev.v1.CandidateExplanation
-	10, // 24: memjev.v1.ExplainRetrievalResponse.composition_edges:type_name -> memjev.v1.ProcedurePlanDependency
-	12, // 25: memjev.v1.ExplainRetrievalResponse.plan_gaps:type_name -> memjev.v1.ProcedurePlanGap
-	5,  // 26: memjev.v1.RetrievalService.Retrieve:input_type -> memjev.v1.RetrieveRequest
-	16, // 27: memjev.v1.RetrievalService.ExplainRetrieval:input_type -> memjev.v1.ExplainRetrievalRequest
-	15, // 28: memjev.v1.RetrievalService.Retrieve:output_type -> memjev.v1.RetrieveResponse
-	20, // 29: memjev.v1.RetrievalService.ExplainRetrieval:output_type -> memjev.v1.ExplainRetrievalResponse
-	28, // [28:30] is the sub-list for method output_type
-	26, // [26:28] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	2,  // 0: memjev.v1.RetrieveRequest.tools:type_name -> memjev.v1.AvailableTool
+	3,  // 1: memjev.v1.RetrieveRequest.harness:type_name -> memjev.v1.HarnessIdentity
+	4,  // 2: memjev.v1.RetrieveRequest.environment:type_name -> memjev.v1.QueryFact
+	5,  // 3: memjev.v1.RetrieveRequest.resources:type_name -> memjev.v1.AccessibleResource
+	4,  // 4: memjev.v1.RetrieveRequest.constraints:type_name -> memjev.v1.QueryFact
+	22, // 5: memjev.v1.RetrieveRequest.risk_class:type_name -> memjev.v1.RiskClass
+	23, // 6: memjev.v1.RetrieveRequest.latency_class:type_name -> memjev.v1.LatencyClass
+	24, // 7: memjev.v1.RetrievalCandidate.lifecycle:type_name -> memjev.v1.CandidateLifecycle
+	0,  // 8: memjev.v1.RetrievalCandidate.trust:type_name -> memjev.v1.ProcedureTrust
+	9,  // 9: memjev.v1.ProcedurePlanNode.steps:type_name -> memjev.v1.ProcedurePlanStep
+	10, // 10: memjev.v1.ExecutableProcedurePlan.nodes:type_name -> memjev.v1.ProcedurePlanNode
+	11, // 11: memjev.v1.ExecutableProcedurePlan.dependencies:type_name -> memjev.v1.ProcedurePlanDependency
+	12, // 12: memjev.v1.ExecutableProcedurePlan.parallel_groups:type_name -> memjev.v1.ProcedureParallelGroup
+	13, // 13: memjev.v1.ExecutableProcedurePlan.gaps:type_name -> memjev.v1.ProcedurePlanGap
+	1,  // 14: memjev.v1.ExecutableProcedurePlan.novelty_class:type_name -> memjev.v1.PlanNoveltyClass
+	14, // 15: memjev.v1.ExecutableProcedurePlan.provenance:type_name -> memjev.v1.ProcedurePlanProvenance
+	25, // 16: memjev.v1.RetrieveResponse.disposition:type_name -> memjev.v1.RetrievalDisposition
+	7,  // 17: memjev.v1.RetrieveResponse.candidates:type_name -> memjev.v1.RetrievalCandidate
+	8,  // 18: memjev.v1.RetrieveResponse.provenance:type_name -> memjev.v1.RetrievalProvenance
+	15, // 19: memjev.v1.RetrieveResponse.plan:type_name -> memjev.v1.ExecutableProcedurePlan
+	18, // 20: memjev.v1.CandidateExplanation.facts:type_name -> memjev.v1.ExplanationFact
+	20, // 21: memjev.v1.CandidateExplanation.semantic_features:type_name -> memjev.v1.RankedFeature
+	25, // 22: memjev.v1.ExplainRetrievalResponse.disposition:type_name -> memjev.v1.RetrievalDisposition
+	8,  // 23: memjev.v1.ExplainRetrievalResponse.provenance:type_name -> memjev.v1.RetrievalProvenance
+	19, // 24: memjev.v1.ExplainRetrievalResponse.candidates:type_name -> memjev.v1.CandidateExplanation
+	11, // 25: memjev.v1.ExplainRetrievalResponse.composition_edges:type_name -> memjev.v1.ProcedurePlanDependency
+	13, // 26: memjev.v1.ExplainRetrievalResponse.plan_gaps:type_name -> memjev.v1.ProcedurePlanGap
+	6,  // 27: memjev.v1.RetrievalService.Retrieve:input_type -> memjev.v1.RetrieveRequest
+	17, // 28: memjev.v1.RetrievalService.ExplainRetrieval:input_type -> memjev.v1.ExplainRetrievalRequest
+	16, // 29: memjev.v1.RetrievalService.Retrieve:output_type -> memjev.v1.RetrieveResponse
+	21, // 30: memjev.v1.RetrievalService.ExplainRetrieval:output_type -> memjev.v1.ExplainRetrievalResponse
+	29, // [29:31] is the sub-list for method output_type
+	27, // [27:29] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_memjev_v1_retrieval_proto_init() }
@@ -1979,7 +2043,7 @@ func file_memjev_v1_retrieval_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memjev_v1_retrieval_proto_rawDesc), len(file_memjev_v1_retrieval_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,

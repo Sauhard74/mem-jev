@@ -12,6 +12,7 @@ import (
 	"github.com/sauhard74/mem-jev/internal/api/interceptors"
 	"github.com/sauhard74/mem-jev/internal/buildinfo"
 	"github.com/sauhard74/mem-jev/internal/ingest"
+	procedurelifecycle "github.com/sauhard74/mem-jev/internal/lifecycle"
 	"github.com/sauhard74/mem-jev/internal/observability"
 	"github.com/sauhard74/mem-jev/internal/outcome"
 	"github.com/sauhard74/mem-jev/internal/security"
@@ -26,6 +27,7 @@ type Dependencies struct {
 	Ingest                 *ingest.Service
 	Outcome                *outcome.Service
 	Retrieval              retrievalAPI
+	Procedures             procedurelifecycle.Describer
 	ToolContracts          ToolContractRegistrar
 	RetrievalPolicyVersion string
 	Authenticator          security.Authenticator
@@ -77,6 +79,14 @@ func NewHandler(dependencies Dependencies) http.Handler {
 	retrievalPath, retrievalHTTPHandler := memjevv1connect.NewRetrievalServiceHandler(
 		&retrievalHandler{service: dependencies.Retrieval, currentPolicyVersion: dependencies.RetrievalPolicyVersion}, retrievalOptions...)
 	mux.Handle(retrievalPath, retrievalHTTPHandler)
+	procedureOptions := append([]connect.HandlerOption{}, commonOptions...)
+	procedureOptions = append(procedureOptions, connect.WithInterceptors(
+		errorDetailsInterceptor(),
+		interceptors.NewAuth(dependencies.Authenticator, security.ScopeRetrievalRead),
+	))
+	procedurePath, procedureHTTPHandler := memjevv1connect.NewProcedureServiceHandler(
+		&procedureHandler{describer: dependencies.Procedures}, procedureOptions...)
+	mux.Handle(procedurePath, procedureHTTPHandler)
 	contractOptions := append([]connect.HandlerOption{}, commonOptions...)
 	contractOptions = append(contractOptions, connect.WithInterceptors(
 		errorDetailsInterceptor(),
