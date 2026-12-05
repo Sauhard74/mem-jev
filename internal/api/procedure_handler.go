@@ -49,7 +49,7 @@ func describeResponse(result []procedurelifecycle.Description) *memjevv1.Describ
 	for index, item := range result {
 		steps := make([]*memjevv1.ProcedurePlanStep, len(item.Steps))
 		for stepIndex, step := range item.Steps {
-			steps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: step.ToolVersion, ContractVersionId: step.ContractVersionID}
+			steps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: safeToolVersion(step.ToolVersion), ContractVersionId: step.ContractVersionID}
 		}
 		evidence := &memjevv1.ProcedureEvidence{
 			CausalSuccessCount: item.Evidence.CausalSuccessCount, CausalFailureCount: item.Evidence.CausalFailureCount,
@@ -79,4 +79,11 @@ func safeToolName(name string) string {
 	}
 	sum := sha256.Sum256([]byte(name))
 	return "opaque_" + hex.EncodeToString(sum[:6])
+}
+
+func safeToolVersion(version string) string {
+	if version == "" {
+		return ""
+	}
+	return safeToolName(version)
 }

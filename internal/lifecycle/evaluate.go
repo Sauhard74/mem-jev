@@ -30,6 +30,7 @@ type EvaluationRequest struct {
 	Evidence           Evidence
 	EvidenceCutoffAt   time.Time
 	EvaluatedAt        time.Time
+	PriorCausalSamples uint64
 }
 
 type Decision struct {
@@ -123,6 +124,9 @@ func transition(request EvaluationRequest, samples uint64, bound uint32) (State,
 			return Retired, reasons
 		}
 		return Active, []string{ReasonStateMaintained}
+	}
+	if request.PriorState == Trial && samples < p.TrialMinimumCausalSamples && request.PriorCausalSamples >= p.TrialMinimumCausalSamples {
+		return Candidate, []string{ReasonTrialDemoted, ReasonInsufficientSamples}
 	}
 	if !fresh {
 		return request.PriorState, []string{ReasonEvidenceStale}

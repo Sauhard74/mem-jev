@@ -126,7 +126,7 @@ func executablePlan(plan *retrieval.PlanArtifact, steps map[string][]retrieval.P
 	for index, node := range plan.Nodes {
 		nodeSteps := make([]*memjevv1.ProcedurePlanStep, len(steps[node.VersionID]))
 		for stepIndex, step := range steps[node.VersionID] {
-			nodeSteps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: step.ToolVersion, ContractVersionId: step.ContractVersionID}
+			nodeSteps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: safeToolVersion(step.ToolVersion), ContractVersionId: step.ContractVersionID}
 		}
 		nodes[index] = &memjevv1.ProcedurePlanNode{Ordinal: node.Ordinal, ProcedureVersionId: node.VersionID, InterfaceHash: node.InterfaceHash, Bridge: node.Bridge, Steps: nodeSteps}
 	}

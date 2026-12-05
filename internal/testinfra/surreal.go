@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -28,7 +29,11 @@ func StartSurreal(t *testing.T, image string) *surrealdb.DB {
 
 func StartSurrealInstance(t *testing.T, image string) SurrealInstance {
 	t.Helper()
-	return StartSurrealEngine(t, image, "memory")
+	engine := os.Getenv("MEMJEV_TEST_SURREAL_ENGINE")
+	if engine == "" {
+		engine = "memory"
+	}
+	return StartSurrealEngine(t, image, engine)
 }
 
 func StartSurrealEngine(t *testing.T, image, engine string) SurrealInstance {

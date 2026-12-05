@@ -2,10 +2,13 @@ package surreal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/sauhard74/mem-jev/internal/retrieval"
 	"github.com/sauhard74/mem-jev/internal/store"
 	surrealdb "github.com/surrealdb/surrealdb.go"
+	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
 var errInjectedFailure = errors.New("injected commit failure")
@@ -450,13 +454,21 @@ func markTraceTainted(ctx context.Context, tx *surrealdb.Transaction, tenantID d
 
 func revokeTaintedTraceCredit(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID, at time.Time) error {
 	rows, err := surrealdb.Query[[]struct {
-		ID        string `json:"outcome_credit_id"`
-		OutcomeID string `json:"outcome_id"`
-		Canonical string `json:"canonical_credit"`
-		Hash      string `json:"content_hash"`
-		VersionID string `json:"procedure_version_id"`
-		Class     string `json:"credit_class"`
-	}](ctx, tx, `SELECT outcome_credit_id, outcome_id, canonical_credit, content_hash, procedure_version_id, credit_class FROM outcome_credit WHERE tenant_id = $tenant_id AND credit_class != "unattributable" AND outcome_id IN (SELECT VALUE outcome_id FROM outcome_evidence WHERE tenant_id = $tenant_id AND trace_id = $trace_id)`,
+		ID        string                `json:"outcome_credit_id"`
+		OutcomeID string                `json:"outcome_id"`
+		Canonical string                `json:"canonical_credit"`
+		Hash      string                `json:"content_hash"`
+		VersionID string                `json:"procedure_version_id"`
+		Class     string                `json:"credit_class"`
+		Injection string                `json:"injection_id"`
+		Execution string                `json:"task_execution_id"`
+		Manifest  string                `json:"rule_manifest_id"`
+		Selection string                `json:"selection_hash"`
+		Reasons   []string              `json:"reason_codes"`
+		CreatedAt models.CustomDateTime `json:"created_at"`
+		ExpiresAt models.CustomDateTime `json:"expires_at"`
+		Schema    string                `json:"schema_version"`
+	}](ctx, tx, `SELECT outcome_credit_id, outcome_id, canonical_credit, content_hash, procedure_version_id, credit_class, injection_id, task_execution_id, rule_manifest_id, selection_hash, reason_codes, created_at, expires_at, schema_version FROM outcome_credit WHERE tenant_id = $tenant_id AND credit_class != "unattributable" AND outcome_id IN (SELECT VALUE outcome_id FROM outcome_evidence WHERE tenant_id = $tenant_id AND trace_id = $trace_id)`,
 		map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
 	if err != nil {
 		return fmt.Errorf("find credit earned by a tainted trace: %w", err)
@@ -477,6 +489,19 @@ func revokeTaintedTraceCredit(ctx context.Context, tx *surrealdb.Transaction, te
 					return err
 				}
 				replaced = true
+			}
+		}
+		if !replaced {
+			reasons := append([]string{"tainted_trace"}, row.Reasons...)
+			slices.Sort(reasons)
+			sum := sha256.Sum256([]byte(row.Hash + "\x00tainted_trace"))
+			if err := execute(ctx, tx, "create tainted credit tombstone", "CREATE ONLY outcome_credit CONTENT $record", map[string]any{"record": map[string]any{
+				"tenant_id": string(tenantID), "outcome_credit_id": row.ID, "outcome_id": row.OutcomeID, "injection_id": row.Injection,
+				"task_execution_id": row.Execution, "credit_class": string(credit.Unattributable), "rule_manifest_id": row.Manifest,
+				"selection_hash": row.Selection, "reason_codes": slices.Compact(reasons), "canonical_credit": row.Canonical,
+				"created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "schema_version": row.Schema, "content_hash": hex.EncodeToString(sum[:]),
+			}}); err != nil {
+				return err
 			}
 		}
 		id := store.CreditTaintedAuditEventID(tenantID, domain.OutcomeID(row.OutcomeID))

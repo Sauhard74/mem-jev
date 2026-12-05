@@ -100,21 +100,25 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 			return lifecycle.Decision{}, false, err
 		}
 	}
+	var last [2]uint64
+	if headFound {
+		if last, err = r.decisionCounts(ctx, tenantID, head.DecisionID); err != nil {
+			return lifecycle.Decision{}, false, err
+		}
+	}
+	priorSamples := uint64(0)
+	if headFound && last[0] != ^uint64(0) {
+		priorSamples = last[0] + last[1]
+	}
 	decision, err := lifecycle.Evaluate(lifecycle.EvaluationRequest{
 		TenantID: tenantID, ProcedureID: document.ProcedureID, ProcedureVersionID: versionID, PriorState: prior,
-		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff,
+		Manifest: manifest, Evidence: evidence, EvidenceCutoffAt: cutoff, EvaluatedAt: cutoff, PriorCausalSamples: priorSamples,
 	})
 	if err != nil {
 		return lifecycle.Decision{}, false, err
 	}
-	if headFound && decision.NextState == prior {
-		last, err := r.decisionCounts(ctx, tenantID, head.DecisionID)
-		if err != nil {
-			return lifecycle.Decision{}, false, err
-		}
-		if last == [2]uint64{evidence.CausalSuccessCount, evidence.CausalFailureCount} {
-			return lifecycle.Decision{}, false, nil
-		}
+	if headFound && decision.NextState == prior && last == [2]uint64{evidence.CausalSuccessCount, evidence.CausalFailureCount} {
+		return lifecycle.Decision{}, false, nil
 	}
 	_, err = r.Commit(ctx, lifecycle.Publication{Manifest: manifest, Decision: decision, SourceDocument: document, SourceEpoch: epoch})
 	if errors.Is(err, lifecycle.ErrLifecycleConflict) || errors.Is(err, lifecycle.ErrChampionConflict) {

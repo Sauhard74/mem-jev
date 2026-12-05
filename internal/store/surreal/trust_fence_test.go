@@ -5,6 +5,7 @@ package surreal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -229,6 +230,16 @@ func TestTaintRevokesCreditEarnedBeforeIt(t *testing.T) {
 	if evidence, err := repository.causalEvidence(ctx, "tenant_a", run.versionID, now.Add(time.Minute)); err != nil || evidence.CausalSuccessCount != 3 {
 		t.Fatalf("lifecycle evidence before taint = %#v, %v", evidence, err)
 	}
+	manifest, err := lifecycle.DefaultPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("lifecycle before taint = %q", state)
+	}
 
 	tainted := storetest.ValidCommitRequest(t)
 	tainted.IdempotencyKeyHash = strings.Repeat("9", 64)
@@ -248,18 +259,9 @@ func TestTaintRevokesCreditEarnedBeforeIt(t *testing.T) {
 	if err != nil || len(after) != 1 || after[0].Evidence.CausalSuccessCount != 2 || after[0].Evidence.WilsonLowerBoundPPM != lifecycle.DescribedWilsonLowerBoundPPM(2, 0) {
 		t.Fatalf("after taint = %#v, %v", after, err)
 	}
-	manifest, err := lifecycle.DefaultPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, decision := range decisions {
-		if decision.ProcedureVersionID == run.versionID && (decision.NextState != lifecycle.Candidate || decision.CausalSuccessCount != 2) {
-			t.Fatalf("decision after taint = %#v", decision)
-		}
+	decisions, err := repository.EvaluateScope(ctx, "tenant_a", manifest, now.Add(2*time.Minute))
+	if err != nil || len(decisions) != 1 || decisions[0].PriorState != lifecycle.Trial || decisions[0].NextState != lifecycle.Candidate || decisions[0].CausalSuccessCount != 2 {
+		t.Fatalf("decision after taint = %#v, %v", decisions, err)
 	}
 	if state := documentLifecycle(t, db, "tenant_a", run.versionID); state != "candidate" {
 		t.Fatalf("lifecycle after taint = %q", state)
@@ -306,5 +308,37 @@ func TestDescribeOmitsProceduresFromOtherRegions(t *testing.T) {
 		if described, err := repository.DescribeProcedures(ctx, "tenant_a", region, []string{published.Version.ID}); err != nil || len(described) != 0 {
 			t.Fatalf("region %q = %#v, %v", region, described, err)
 		}
+	}
+}
+
+func TestTaintKeepsATombstoneForCreditItCannotParse(t *testing.T) {
+	ctx := context.Background()
+	db := projectionDatabase(t)
+	run := storetest.ValidCommitRequest(t)
+	if _, err := NewIngestRepository(db).Commit(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	seedCausalCredit(t, db, "tenant_a", "pv_unparsed", "causal_success", now.Add(-time.Hour))
+	outcomeID := fmt.Sprintf("out_credit_%d", creditSequence)
+	if _, err := surrealdb.Query[any](ctx, db, `CREATE ONLY outcome_evidence CONTENT $record`, map[string]any{"record": map[string]any{
+		"tenant_id": "tenant_a", "outcome_id": outcomeID, "trace_id": string(run.Batch.Trace.ID), "state": "verified_success",
+		"promotion_eligible": true, "policy_version": "policy.v1", "evidence_count": 1, "created_at": now.Add(-time.Hour),
+		"schema_version": "outcome.v1", "content_hash": strings.Repeat("5", 64),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	tainted := run
+	tainted.IdempotencyKeyHash = strings.Repeat("9", 64)
+	tainted.Trust = domain.TrustTainted
+	if _, err := NewIngestRepository(db).Commit(ctx, tainted); err != nil {
+		t.Fatal(err)
+	}
+	class, reasons, versionID := storedCredit(t, db, domain.OutcomeID(outcomeID))
+	if class != string(credit.Unattributable) || versionID != nil || strings.Join(reasons, ",") != "tainted_trace" {
+		t.Fatalf("tombstone = %q %v %v", class, reasons, versionID)
+	}
+	if evidence, err := NewLifecycleRepository(db).causalEvidence(ctx, "tenant_a", "pv_unparsed", now); err != nil || evidence.CausalSuccessCount != 0 {
+		t.Fatalf("tombstone still counts = %#v, %v", evidence, err)
 	}
 }
