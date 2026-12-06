@@ -135,7 +135,7 @@ func (r *LifecycleRepository) evaluateVersion(ctx context.Context, tenantID doma
 	if headFound && decision.NextState == prior && last == [2]uint64{evidence.CausalSuccessCount, evidence.CausalFailureCount} {
 		return lifecycle.Decision{}, false, nil
 	}
-	_, err = r.Commit(ctx, lifecycle.Publication{Manifest: manifest, Decision: decision, SourceDocument: document, SourceEpoch: epoch, RevokedCredit: revokedCredit})
+	_, err = r.Commit(ctx, lifecycle.Publication{Manifest: manifest, Decision: decision, SourceDocument: document, SourceEpoch: epoch, RevokedCredit: &revokedCredit})
 	if errors.Is(err, lifecycle.ErrLifecycleConflict) || errors.Is(err, lifecycle.ErrChampionConflict) {
 		// Another evaluation or publish moved the procedure; the next pass
 		// re-reads it.
@@ -197,7 +197,7 @@ func (r *LifecycleRepository) trialStartedAt(ctx context.Context, tenantID domai
 func (r *LifecycleRepository) revokedSinceEntry(ctx context.Context, tenantID domain.TenantID, versionID string, decidedAt models.CustomDateTime) (bool, error) {
 	rows, err := surrealdb.Query[[]struct {
 		Count int `json:"count"`
-	}](ctx, r.db, `SELECT count() AS count FROM audit_event WHERE tenant_id = $tenant_id AND event_type = "outcome_credit_revoked" AND details.procedure_version_id = $version_id AND created_at >= $since GROUP ALL`,
+	}](ctx, r.db, `SELECT count() AS count FROM audit_event WHERE tenant_id = $tenant_id AND event_type = "outcome_credit_revoked" AND details.procedure_version_id = $version_id AND details.prior_credit_class IN ["causal_success", "causal_failure"] AND created_at >= $since GROUP ALL`,
 		map[string]any{"tenant_id": string(tenantID), "version_id": versionID, "since": decidedAt})
 	if err != nil {
 		return false, databaseFailure("read outcome credit revocations", err)
@@ -230,9 +230,8 @@ func (r *LifecycleRepository) trialEntry(ctx context.Context, tenantID domain.Te
 		Successes     uint64                `json:"causal_success_count"`
 		Failures      uint64                `json:"causal_failure_count"`
 		RevokedCredit *uint64               `json:"revoked_credit_count"`
-		Epoch         *uint64               `json:"projection_epoch"`
 		DecidedAt     models.CustomDateTime `json:"created_at"`
-	}](ctx, r.db, `SELECT causal_success_count, causal_failure_count, revoked_credit_count, projection_epoch, created_at FROM lifecycle_decision WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id AND lifecycle_policy_manifest_id = $manifest_id AND next_state = "trial" AND prior_state != "trial" ORDER BY projection_epoch DESC LIMIT 1`,
+	}](ctx, r.db, `SELECT causal_success_count, causal_failure_count, revoked_credit_count, created_at FROM lifecycle_decision WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id AND lifecycle_policy_manifest_id = $manifest_id AND next_state = "trial" AND prior_state != "trial" ORDER BY created_at DESC LIMIT 1`,
 		map[string]any{"tenant_id": string(tenantID), "version_id": versionID, "manifest_id": manifestID})
 	if err != nil {
 		return trialEntryDecision{}, false, databaseFailure("read trial entry decision", err)

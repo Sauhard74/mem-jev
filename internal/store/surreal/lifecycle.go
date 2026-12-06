@@ -218,8 +218,11 @@ func currentLifecycleDocument[S interface {
 	return document, stored.Epoch, nil
 }
 
-func createLifecycleDecision(ctx context.Context, tx *surrealdb.Transaction, value lifecycle.Decision, receipt lifecycle.Receipt, revokedCredit uint64) error {
-	record := map[string]any{"tenant_id": string(value.TenantID), "lifecycle_decision_id": value.ID, "procedure_id": value.ProcedureID, "procedure_version_id": value.ProcedureVersionID, "lifecycle_policy_manifest_id": value.PolicyManifestID, "prior_state": string(value.PriorState), "next_state": string(value.NextState), "causal_success_count": value.CausalSuccessCount, "causal_failure_count": value.CausalFailureCount, "associated_success_count": value.AssociatedSuccessCount, "associated_failure_count": value.AssociatedFailureCount, "unsafe_outcome_count": value.UnsafeOutcomeCount, "wilson_lower_bound_ppm": value.WilsonLowerBoundPPM, "reason_codes": value.ReasonCodes, "evidence_cutoff_at": value.EvidenceCutoffAt, "canonical_decision": string(value.CanonicalJSON), "created_at": value.EvaluatedAt, "schema_version": value.SchemaVersion, "content_hash": value.ContentHash, "retrieval_document_id": receipt.RetrievalDocumentID, "projection_epoch": receipt.ProjectionEpoch, "revoked_credit_count": revokedCredit}
+func createLifecycleDecision(ctx context.Context, tx *surrealdb.Transaction, value lifecycle.Decision, receipt lifecycle.Receipt, revokedCredit *uint64) error {
+	record := map[string]any{"tenant_id": string(value.TenantID), "lifecycle_decision_id": value.ID, "procedure_id": value.ProcedureID, "procedure_version_id": value.ProcedureVersionID, "lifecycle_policy_manifest_id": value.PolicyManifestID, "prior_state": string(value.PriorState), "next_state": string(value.NextState), "causal_success_count": value.CausalSuccessCount, "causal_failure_count": value.CausalFailureCount, "associated_success_count": value.AssociatedSuccessCount, "associated_failure_count": value.AssociatedFailureCount, "unsafe_outcome_count": value.UnsafeOutcomeCount, "wilson_lower_bound_ppm": value.WilsonLowerBoundPPM, "reason_codes": value.ReasonCodes, "evidence_cutoff_at": value.EvidenceCutoffAt, "canonical_decision": string(value.CanonicalJSON), "created_at": value.EvaluatedAt, "schema_version": value.SchemaVersion, "content_hash": value.ContentHash, "retrieval_document_id": receipt.RetrievalDocumentID, "projection_epoch": receipt.ProjectionEpoch}
+	if revokedCredit != nil {
+		record["revoked_credit_count"] = *revokedCredit
+	}
 	return createRecord(ctx, tx, models.NewRecordID("lifecycle_decision", value.ID), record)
 }
 

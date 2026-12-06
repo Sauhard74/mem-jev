@@ -20,7 +20,7 @@ type Publication struct {
 	Decision       Decision
 	SourceDocument retrieval.Document
 	SourceEpoch    uint64
-	RevokedCredit  uint64
+	RevokedCredit  *uint64
 }
 
 type Disposition string

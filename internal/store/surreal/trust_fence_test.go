@@ -548,3 +548,77 @@ func TestBackfillLeavesAnExpiredOnlyTrialInPlace(t *testing.T) {
 		t.Fatalf("expired credit demoted the trial after backfill: %q", state)
 	}
 }
+
+func linkSeededCreditToTrace(t *testing.T, db *surrealdb.DB, traceID domain.TraceID, at time.Time) {
+	t.Helper()
+	if _, err := surrealdb.Query[any](context.Background(), db, `CREATE ONLY outcome_evidence CONTENT $record`, map[string]any{"record": map[string]any{
+		"tenant_id": "tenant_a", "outcome_id": fmt.Sprintf("out_credit_%d", creditSequence), "trace_id": string(traceID), "state": "verified_success",
+		"promotion_eligible": true, "policy_version": "policy.v1", "evidence_count": 1, "created_at": at,
+		"schema_version": "outcome.v1", "content_hash": fmt.Sprintf("%064x", 5000+creditSequence),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevokedAssociatedCreditLeavesAnExpiredTrialInPlace(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run := newCreditedRun(t)
+	for range 3 {
+		seedCausalCredit(t, run.db, "tenant_a", run.versionID, "causal_success", base.Add(-time.Hour))
+	}
+	repository := NewLifecycleRepository(run.db)
+	manifest, err := lifecycle.DefaultPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("lifecycle = %q", state)
+	}
+	seedCausalCredit(t, run.db, "tenant_a", run.versionID, "associated_success", base.Add(-time.Hour))
+	linkSeededCreditToTrace(t, run.db, run.traceID, base.Add(-time.Hour))
+	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	audits, err := surrealdb.Query[[]map[string]any](ctx, run.db, `SELECT details.prior_credit_class AS class FROM audit_event WHERE tenant_id = "tenant_a" AND event_type = "outcome_credit_revoked"`, nil)
+	if err != nil || len((*audits)[0].Result) != 1 || (*audits)[0].Result[0]["class"] != "associated_success" {
+		t.Fatalf("revocation audit = %#v, %v", audits, err)
+	}
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count != nil {
+		t.Fatalf("associated revocation was counted: %d", *count)
+	}
+	applyRevokedCreditBackfill(t, run.db)
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count != nil {
+		t.Fatalf("backfill counted an associated revocation: %d", *count)
+	}
+	expireSeededCredit(t, run.db, run.versionID)
+	if _, err := repository.EvaluateScope(ctx, "tenant_a", manifest, base.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if state := documentLifecycle(t, run.db, "tenant_a", run.versionID); state != "trial" {
+		t.Fatalf("associated revocation demoted the trial: %q", state)
+	}
+}
+
+func TestBackfillSkipsATenantUnderErasure(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	run := newCreditedRun(t)
+	seedCausalCredit(t, run.db, "tenant_a", run.versionID, "causal_success", base.Add(-time.Hour))
+	linkSeededCreditToTrace(t, run.db, run.traceID, base.Add(-time.Hour))
+	taintRun(t, run.db, "9", base.Add(10*time.Second))
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count == nil || *count != 1 {
+		t.Fatalf("revoked count = %v", count)
+	}
+	clearRevokedCreditCounts(t, run.db)
+	if _, err := surrealdb.Query[any](ctx, run.db, `CREATE ONLY tenant_erasure_fence CONTENT $record`, map[string]any{"record": map[string]any{
+		"tenant_id": "tenant_a", "request_id": "erase_tenant_a", "state": "erasing", "created_at": base, "updated_at": base,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	applyRevokedCreditBackfill(t, run.db)
+	if count := storedRevokedCreditCount(t, run.db, run.versionID); count != nil {
+		t.Fatalf("backfill counted a tenant under erasure: %d", *count)
+	}
+}
