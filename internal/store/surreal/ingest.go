@@ -2,17 +2,26 @@ package surreal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/sauhard74/mem-jev/internal/archive"
+	"github.com/sauhard74/mem-jev/internal/credit"
 	"github.com/sauhard74/mem-jev/internal/domain"
+	"github.com/sauhard74/mem-jev/internal/lifecycle"
 	"github.com/sauhard74/mem-jev/internal/observability"
+	"github.com/sauhard74/mem-jev/internal/projection"
+	"github.com/sauhard74/mem-jev/internal/retrieval"
 	"github.com/sauhard74/mem-jev/internal/store"
 	surrealdb "github.com/surrealdb/surrealdb.go"
+	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
 var errInjectedFailure = errors.New("injected commit failure")
@@ -102,10 +111,20 @@ func (r *IngestRepository) commitOnce(ctx context.Context, request store.CommitI
 		return store.IngestReceipt{}, fmt.Errorf("find ingest receipt: %w", err)
 	}
 	if found {
-		if cancelErr := tx.Cancel(ctx); cancelErr != nil {
-			return store.IngestReceipt{}, fmt.Errorf("cancel duplicate ingest transaction: %w", cancelErr)
+		resolved, resolveErr := resolveExisting(existing, request.Batch.Hash)
+		if resolveErr != nil || request.Trust != domain.TrustTainted {
+			if cancelErr := tx.Cancel(ctx); cancelErr != nil {
+				return store.IngestReceipt{}, fmt.Errorf("cancel duplicate ingest transaction: %w", cancelErr)
+			}
+			return resolved, resolveErr
 		}
-		return resolveExisting(existing, request.Batch.Hash)
+		if err := markTraceTainted(ctx, tx, request.TenantID, existing.TraceID, r.now().UTC()); err != nil {
+			return store.IngestReceipt{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return store.IngestReceipt{}, fmt.Errorf("commit tainted replay: %w", err)
+		}
+		return resolved, nil
 	}
 	existingArchiveKey, traceFound, err := findTraceArchiveKey(ctx, tx, request.TenantID, request.Batch.Trace.ID)
 	if err != nil {
@@ -132,6 +151,11 @@ func (r *IngestRepository) commitOnce(ctx context.Context, request store.CommitI
 		return store.IngestReceipt{}, err
 	}
 	if traceFound {
+		if request.Trust == domain.TrustTainted {
+			if err := markTraceTainted(ctx, tx, request.TenantID, request.Batch.Trace.ID, createdAt); err != nil {
+				return store.IngestReceipt{}, err
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return store.IngestReceipt{}, fmt.Errorf("commit aggregate reuse receipt: %w", err)
 		}
@@ -249,7 +273,7 @@ func createReceipt(ctx context.Context, tx *surrealdb.Transaction, request store
 }
 
 func createTrace(ctx context.Context, tx *surrealdb.Transaction, request store.CommitIngestRequest, createdAt time.Time) error {
-	return execute(ctx, tx, "create trace run", "CREATE ONLY trace_run CONTENT $record", map[string]any{"record": map[string]any{
+	record := map[string]any{
 		"tenant_id":      string(request.TenantID),
 		"trace_id":       string(request.Batch.Trace.ID),
 		"event_count":    len(request.Batch.Events),
@@ -257,7 +281,11 @@ func createTrace(ctx context.Context, tx *surrealdb.Transaction, request store.C
 		"created_at":     createdAt,
 		"schema_version": request.Batch.SchemaVersion,
 		"content_hash":   store.TraceContentHash(request.Batch.Trace.ID),
-	}})
+	}
+	if request.Trust != domain.TrustUnknown {
+		record["trust"] = string(request.Trust)
+	}
+	return execute(ctx, tx, "create trace run", "CREATE ONLY trace_run CONTENT $record", map[string]any{"record": record})
 }
 
 func createArchive(ctx context.Context, tx *surrealdb.Transaction, request store.CommitIngestRequest, createdAt time.Time) error {
@@ -375,4 +403,125 @@ func isUniqueIndexViolation(err error) bool {
 		return true
 	}
 	return err != nil && strings.Contains(err.Error(), "already contains")
+}
+
+func markTraceTainted(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID, at time.Time) error {
+	scope := map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)}
+	if err := execute(ctx, tx, "mark trace tainted", `UPDATE trace_run SET trust = "tainted", trust_fence = (trust_fence ?? 0) + 1 WHERE tenant_id = $tenant_id AND trace_id = $trace_id`, scope); err != nil {
+		return err
+	}
+	if err := revokeTaintedTraceCredit(ctx, tx, tenantID, traceID, at); err != nil {
+		return err
+	}
+	rows, err := surrealdb.Query[[]struct {
+		VersionID string `json:"procedure_version_id"`
+	}](ctx, tx, `SELECT procedure_version_id FROM synthesis_manifest WHERE tenant_id = $tenant_id AND trace_id = $trace_id AND procedure_version_id != NONE`, scope)
+	if err != nil {
+		return fmt.Errorf("find procedures taught by a tainted trace: %w", err)
+	}
+	if rows == nil || len(*rows) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, row := range (*rows)[0].Result {
+		if row.VersionID == "" || seen[row.VersionID] {
+			continue
+		}
+		seen[row.VersionID] = true
+		if err := execute(ctx, tx, "clear procedure trust", `UPDATE procedure_version SET trust = NONE WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id`, map[string]any{"tenant_id": string(tenantID), "version_id": row.VersionID}); err != nil {
+			return err
+		}
+		document, _, err := currentLifecycleDocument(ctx, tx, tenantID, row.VersionID)
+		if errors.Is(err, lifecycle.ErrLifecycleConflict) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read procedure taught by a tainted trace: %w", err)
+		}
+		if document.Trust != domain.TrustClean {
+			continue
+		}
+		revised, err := retrieval.ReviseTrust(document, domain.TrustUnknown)
+		if err != nil {
+			return err
+		}
+		if _, err := publishRetrievalDocument(ctx, tx, projection.Projection{TenantID: tenantID, Version: projection.Version{ID: row.VersionID}, CreatedAt: at}, revised); err != nil {
+			return fmt.Errorf("republish procedure taught by a tainted trace: %w", err)
+		}
+	}
+	return nil
+}
+
+func revokeTaintedTraceCredit(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID, at time.Time) error {
+	rows, err := surrealdb.Query[[]struct {
+		ID        string                `json:"outcome_credit_id"`
+		OutcomeID string                `json:"outcome_id"`
+		Canonical string                `json:"canonical_credit"`
+		Hash      string                `json:"content_hash"`
+		VersionID string                `json:"procedure_version_id"`
+		Class     string                `json:"credit_class"`
+		Injection string                `json:"injection_id"`
+		Execution string                `json:"task_execution_id"`
+		Manifest  string                `json:"rule_manifest_id"`
+		Selection string                `json:"selection_hash"`
+		Reasons   []string              `json:"reason_codes"`
+		CreatedAt models.CustomDateTime `json:"created_at"`
+		ExpiresAt models.CustomDateTime `json:"expires_at"`
+		Schema    string                `json:"schema_version"`
+	}](ctx, tx, `SELECT outcome_credit_id, outcome_id, canonical_credit, content_hash, procedure_version_id, credit_class, injection_id, task_execution_id, rule_manifest_id, selection_hash, reason_codes, created_at, expires_at, schema_version FROM outcome_credit WHERE tenant_id = $tenant_id AND credit_class != "unattributable" AND outcome_id IN (SELECT VALUE outcome_id FROM outcome_evidence WHERE tenant_id = $tenant_id AND trace_id = $trace_id)`,
+		map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
+	if err != nil {
+		return fmt.Errorf("find credit earned by a tainted trace: %w", err)
+	}
+	if rows == nil || len(*rows) == 0 {
+		return nil
+	}
+	for _, row := range (*rows)[0].Result {
+		if err := execute(ctx, tx, "revoke credit earned by a tainted trace", `DELETE outcome_credit WHERE tenant_id = $tenant_id AND outcome_credit_id = $credit_id`, map[string]any{"tenant_id": string(tenantID), "credit_id": row.ID}); err != nil {
+			return err
+		}
+		var stored credit.Record
+		replaced := false
+		if json.Unmarshal([]byte(row.Canonical), &stored) == nil {
+			stored.ID, stored.ContentHash, stored.CanonicalJSON = row.ID, row.Hash, []byte(row.Canonical)
+			if revoked, taintErr := credit.Tainted(stored); taintErr == nil {
+				if err := createOutcomeCredit(ctx, tx, revoked); err != nil {
+					return err
+				}
+				replaced = true
+			}
+		}
+		if !replaced {
+			reasons := append([]string{"tainted_trace"}, row.Reasons...)
+			slices.Sort(reasons)
+			sum := sha256.Sum256([]byte(row.Canonical + "\x00tainted_trace"))
+			tombstone := map[string]any{
+				"tenant_id": string(tenantID), "outcome_credit_id": row.ID, "outcome_id": row.OutcomeID, "injection_id": row.Injection,
+				"task_execution_id": row.Execution, "credit_class": string(credit.Unattributable), "rule_manifest_id": row.Manifest,
+				"selection_hash": row.Selection, "reason_codes": slices.Compact(reasons), "canonical_credit": row.Canonical,
+				"created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "schema_version": row.Schema, "content_hash": hex.EncodeToString(sum[:]),
+			}
+			if row.VersionID != "" {
+				tombstone["procedure_version_id"] = row.VersionID
+			}
+			if err := execute(ctx, tx, "create tainted credit tombstone", "CREATE ONLY outcome_credit CONTENT $record", map[string]any{"record": tombstone}); err != nil {
+				return err
+			}
+		}
+		if row.VersionID != "" && (row.Class == string(credit.CausalSuccess) || row.Class == string(credit.CausalFailure)) {
+			if err := execute(ctx, tx, "count revoked credit", `UPDATE procedure_version SET revoked_credit_count = (revoked_credit_count ?? 0) + 1 WHERE tenant_id = $tenant_id AND procedure_version_id = $version_id`, map[string]any{"tenant_id": string(tenantID), "version_id": row.VersionID}); err != nil {
+				return err
+			}
+		}
+		id := store.CreditTaintedAuditEventID(tenantID, domain.OutcomeID(row.OutcomeID))
+		if err := execute(ctx, tx, "create tainted credit audit", "CREATE ONLY audit_event CONTENT $record", map[string]any{"record": map[string]any{
+			"tenant_id": string(tenantID), "audit_event_id": id, "event_type": "outcome_credit_revoked",
+			"subject_id": row.OutcomeID, "reason_code": "tainted_trace",
+			"details":    map[string]any{"trace_id": string(traceID), "outcome_credit_id": row.ID, "prior_credit_class": row.Class, "procedure_version_id": row.VersionID, "reclassified": replaced},
+			"created_at": at, "schema_version": "audit.v1", "content_hash": id[6:],
+		}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

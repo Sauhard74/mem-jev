@@ -121,6 +121,19 @@ func (r *OutcomeRepository) commitOutcomeOnce(ctx context.Context, request store
 			}
 			supersededClaim = claimedOutcome
 		}
+		if request.Credit.Class != credit.Unattributable {
+			trust, holdErr := holdTraceTrust(ctx, tx, request.TenantID, request.Outcome.TraceID)
+			if holdErr != nil {
+				return store.OutcomeReceipt{}, fmt.Errorf("hold outcome trace trust: %w", holdErr)
+			}
+			if trust == domain.TrustTainted {
+				revoked, taintErr := credit.Tainted(*request.Credit)
+				if taintErr != nil {
+					return store.OutcomeReceipt{}, store.ErrInvalidOutcomeCommit
+				}
+				request.Credit = &revoked
+			}
+		}
 	}
 	createdAt := r.now().UTC()
 	receipt := store.OutcomeReceipt{
@@ -466,4 +479,20 @@ func (r *OutcomeRepository) OutcomeCounts(ctx context.Context) (store.OutcomeCou
 		counts.OutboxJobs = (*results)[0].Result[0].Count
 	}
 	return counts, nil
+}
+
+func (r *OutcomeRepository) TraceTrust(ctx context.Context, tenantID domain.TenantID, traceID domain.TraceID) (domain.Trust, error) {
+	if r == nil || r.db == nil {
+		return domain.TrustUnknown, errors.New("outcome repository is not configured")
+	}
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, r.db, "SELECT trust FROM trace_run WHERE tenant_id = $tenant_id AND trace_id = $trace_id LIMIT 1", map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
+	if err != nil {
+		return domain.TrustUnknown, databaseFailure("read trace trust", err)
+	}
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Trust == nil {
+		return domain.TrustUnknown, nil
+	}
+	return domain.StoredTrust(*(*rows)[0].Result[0].Trust), nil
 }

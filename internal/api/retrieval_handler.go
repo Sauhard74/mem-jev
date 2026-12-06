@@ -78,7 +78,7 @@ func (h *retrievalHandler) ExplainRetrieval(ctx context.Context, request *connec
 func retrieveResponse(result retrieval.ServiceResponse) *memjevv1.RetrieveResponse {
 	candidates := make([]*memjevv1.RetrievalCandidate, len(result.Candidates))
 	for index, item := range result.Candidates {
-		candidates[index] = &memjevv1.RetrievalCandidate{ProcedureVersionId: item.VersionID, ProcedureId: item.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: lifecycle(item.Lifecycle), ObservedEndToEnd: item.ObservedEndToEnd, AdvisoryOnly: item.AdvisoryOnly}
+		candidates[index] = &memjevv1.RetrievalCandidate{ProcedureVersionId: item.VersionID, ProcedureId: item.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: lifecycle(item.Lifecycle), ObservedEndToEnd: item.ObservedEndToEnd, AdvisoryOnly: item.AdvisoryOnly, Trust: procedureTrust(item.Trust)}
 	}
 	return &memjevv1.RetrieveResponse{RetrievalRunId: result.RunID, Disposition: disposition(result.Disposition), Candidates: candidates, AbstentionCode: result.DecisionCode, Provenance: provenance(result.Snapshot, result.QueryHash, result.Degraded, result.EnhancementDegraded, result.Approximate), Plan: executablePlan(result.Plan, result.PlanSteps, result.PlanAdvisoryOnly)}
 }
@@ -126,7 +126,7 @@ func executablePlan(plan *retrieval.PlanArtifact, steps map[string][]retrieval.P
 	for index, node := range plan.Nodes {
 		nodeSteps := make([]*memjevv1.ProcedurePlanStep, len(steps[node.VersionID]))
 		for stepIndex, step := range steps[node.VersionID] {
-			nodeSteps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: step.ToolName, ToolVersion: step.ToolVersion, ContractVersionId: step.ContractVersionID}
+			nodeSteps[stepIndex] = &memjevv1.ProcedurePlanStep{Ordinal: step.Ordinal, ToolName: safeToolName(step.ToolName), ToolVersion: safeToolVersion(step.ToolVersion), ContractVersionId: step.ContractVersionID}
 		}
 		nodes[index] = &memjevv1.ProcedurePlanNode{Ordinal: node.Ordinal, ProcedureVersionId: node.VersionID, InterfaceHash: node.InterfaceHash, Bridge: node.Bridge, Steps: nodeSteps}
 	}
@@ -216,4 +216,11 @@ func lifecycle(value string) memjevv1.CandidateLifecycle {
 	default:
 		return memjevv1.CandidateLifecycle_CANDIDATE_LIFECYCLE_UNSPECIFIED
 	}
+}
+
+func procedureTrust(value domain.Trust) memjevv1.ProcedureTrust {
+	if value == domain.TrustClean {
+		return memjevv1.ProcedureTrust_PROCEDURE_TRUST_CLEAN
+	}
+	return memjevv1.ProcedureTrust_PROCEDURE_TRUST_UNKNOWN
 }

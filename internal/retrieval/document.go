@@ -58,6 +58,7 @@ type DocumentInput struct {
 	ResidencyRegion          string
 	RiskClass                string
 	Interface                *domain.ProcedureInterface
+	Trust                    domain.Trust
 }
 
 type Document struct {
@@ -86,6 +87,7 @@ type Document struct {
 	RiskClass                string                     `json:"risk_class"`
 	Interface                *domain.ProcedureInterface `json:"interface,omitempty"`
 	PrefixHashes             []string                   `json:"prefix_hashes"`
+	Trust                    domain.Trust               `json:"trust,omitempty"`
 	ID                       string                     `json:"-"`
 	ContentHash              string                     `json:"-"`
 	CanonicalJSON            []byte                     `json:"-"`
@@ -102,6 +104,9 @@ func BuildDocument(input DocumentInput) (Document, error) {
 		VerificationStrength: input.VerificationStrength, VerifiedSuccessCount: input.VerifiedSuccessCount,
 		UnsafeOutcomeCount: input.UnsafeOutcomeCount, ValidationPolicyVersion: token(input.ValidationPolicyVersion),
 		LearnedWithRecallConsent: input.LearnedWithRecallConsent, ResidencyRegion: token(input.ResidencyRegion), RiskClass: token(input.RiskClass),
+	}
+	if input.Trust == domain.TrustClean {
+		document.Trust = domain.TrustClean
 	}
 	if input.ValidatedAt.IsZero() {
 		return Document{}, fmt.Errorf("%w: validation time required", ErrInvalidDocument)
@@ -172,6 +177,26 @@ func ValidateDocument(document Document) error {
 		return ErrInvalidDocument
 	}
 	return nil
+}
+
+func ReviseTrust(document Document, trust domain.Trust) (Document, error) {
+	if err := ValidateDocument(document); err != nil {
+		return Document{}, ErrInvalidDocument
+	}
+	if trust != domain.TrustClean {
+		trust = domain.TrustUnknown
+	}
+	if document.Trust == trust {
+		return document, nil
+	}
+	document.Trust = trust
+	document.ID, document.ContentHash, document.CanonicalJSON = "", "", nil
+	canonicalJSON, hash, err := canonical.MarshalAndHash(document)
+	if err != nil {
+		return Document{}, err
+	}
+	document.ID, document.ContentHash, document.CanonicalJSON = "rdoc_"+hash, hash, canonicalJSON
+	return document, nil
 }
 
 func ReviseEvidence(document Document, verifiedSuccessCount, unsafeOutcomeCount uint64, validatedAt time.Time) (Document, error) {

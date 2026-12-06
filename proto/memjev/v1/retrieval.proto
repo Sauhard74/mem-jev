@@ -40,6 +40,12 @@ message RetrieveRequest {
   uint32 max_candidates = 10 [(buf.validate.field).uint32 = {gte: 1, lte: 100}];
 }
 
+enum ProcedureTrust {
+  PROCEDURE_TRUST_UNSPECIFIED = 0;
+  PROCEDURE_TRUST_CLEAN = 1;
+  PROCEDURE_TRUST_UNKNOWN = 2;
+}
+
 message RetrievalCandidate {
   string procedure_version_id = 1;
   string procedure_id = 2;
@@ -48,6 +54,7 @@ message RetrievalCandidate {
   CandidateLifecycle lifecycle = 5;
   bool observed_end_to_end = 6;
   bool advisory_only = 7;
+  ProcedureTrust trust = 8;
 }
 
 message RetrievalProvenance {

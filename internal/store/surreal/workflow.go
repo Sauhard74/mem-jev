@@ -138,9 +138,10 @@ func NewWorkflowSourceLoader(db *surrealdb.DB, loader *rebuild.Loader) *Workflow
 }
 
 type traceSourceRow struct {
-	SchemaVersion string `json:"schema_version"`
-	ContentHash   string `json:"content_hash"`
-	ArchiveKey    string `json:"archive_key"`
+	SchemaVersion string  `json:"schema_version"`
+	ContentHash   string  `json:"content_hash"`
+	ArchiveKey    string  `json:"archive_key"`
+	Trust         *string `json:"trust"`
 }
 
 func (l *WorkflowSourceLoader) Load(ctx context.Context, input memworkflow.SynthesisInput) (memworkflow.LoadedSource, error) {
@@ -170,6 +171,9 @@ func (l *WorkflowSourceLoader) Load(ctx context.Context, input memworkflow.Synth
 		return memworkflow.LoadedSource{}, classified
 	}
 	result := memworkflow.LoadedSource{SchemaVersion: "loaded-source.v1", Batch: batch, ArchiveHash: trace.ContentHash}
+	if trace.Trust != nil {
+		result.Trust = domain.StoredTrust(*trace.Trust)
+	}
 	if input.JobType == store.OutboxJobSynthesizeOutcome {
 		outcome, outcomeFound, outcomeErr := loadStoredOutcome(ctx, l.db, input.TenantID, input.OutcomeID)
 		if outcomeErr != nil {
@@ -184,7 +188,7 @@ func (l *WorkflowSourceLoader) Load(ctx context.Context, input memworkflow.Synth
 }
 
 func findTraceSource(ctx context.Context, db *surrealdb.DB, tenantID domain.TenantID, traceID domain.TraceID) (traceSourceRow, bool, error) {
-	results, err := surrealdb.Query[[]traceSourceRow](ctx, db, `SELECT schema_version, archive_key FROM trace_run
+	results, err := surrealdb.Query[[]traceSourceRow](ctx, db, `SELECT schema_version, archive_key, trust FROM trace_run
 		WHERE tenant_id = $tenant_id AND trace_id = $trace_id LIMIT 1`, map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
 	if err != nil || results == nil || len(*results) == 0 || len((*results)[0].Result) == 0 {
 		return traceSourceRow{}, false, err

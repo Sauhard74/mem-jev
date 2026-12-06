@@ -14,6 +14,7 @@ import (
 
 var (
 	ErrInvalidProjection  = errors.New("invalid projection")
+	ErrTaintedTrace       = errors.New("projection source trace is tainted")
 	ErrProjectionConflict = errors.New("immutable projection conflicts with stored content")
 	ErrProjectionNotFound = errors.New("projection not found")
 )

@@ -120,11 +120,11 @@ func run() int {
 	if err != nil {
 		return shutdownAndCode(logger, shutdownTelemetry, configuration.ShutdownTimeout, 1)
 	}
-	outcomeService := outcome.NewService(deps.outcomes, outcome.DefaultPolicy(), outcome.Attribution{Selections: deps.selections, Rules: creditRules, Quarantine: deps.quarantine})
+	outcomeService := outcome.NewService(deps.outcomes, outcome.DefaultPolicy(), outcome.Attribution{Selections: deps.selections, Rules: creditRules, Quarantine: deps.quarantine, Trust: deps.trust, RequireTrust: configuration.RequireTrustForPromotion})
 	info := buildinfo.Info{Version: configuration.Build.Version, Commit: configuration.Build.Commit, BuiltAt: configuration.Build.BuiltAt}
 	server := &http.Server{
 		Addr:              configuration.ListenAddress,
-		Handler:           api.NewHandler(api.Dependencies{Ingest: ingestService, Outcome: outcomeService, Retrieval: deps.retrieval, ToolContracts: deps.contracts, RetrievalPolicyVersion: configuration.Retrieval.PolicyVersion, Authenticator: security.NewBearerAuthenticator(resolver), BuildInfo: info, Readiness: deps.readiness, Timeout: configuration.RequestTimeout, Logger: logger}),
+		Handler:           api.NewHandler(api.Dependencies{Ingest: ingestService, Outcome: outcomeService, Retrieval: deps.retrieval, Procedures: deps.procedures, ToolContracts: deps.contracts, RetrievalPolicyVersion: configuration.Retrieval.PolicyVersion, Authenticator: security.NewBearerAuthenticator(resolver), BuildInfo: info, Readiness: deps.readiness, Timeout: configuration.RequestTimeout, Logger: logger}),
 		ReadHeaderTimeout: configuration.RequestTimeout,
 		ReadTimeout:       configuration.RequestTimeout,
 		WriteTimeout:      configuration.RequestTimeout + time.Second,
@@ -160,6 +160,8 @@ type adapters struct {
 	outcomes   store.OutcomeRepository
 	selections selection.Repository
 	retrieval  *retrieval.Service
+	procedures lifecycle.Describer
+	trust      outcome.TraceTrustReader
 	quarantine outcome.Quarantiner
 	contracts  api.ToolContractRegistrar
 	readiness  func(context.Context) error
@@ -229,7 +231,7 @@ func buildAdapters(ctx context.Context, configuration config.Config) (adapters, 
 	}
 	return adapters{
 		archives: archiveStore, ingest: storesurreal.NewIngestRepository(db), outcomes: storesurreal.NewOutcomeRepository(db), selections: selectionRepository,
-		retrieval: retrievalService, quarantine: storesurreal.NewLifecycleRepository(db), contracts: storesurreal.NewToolContractRepository(db), readiness: readiness, close: closeDependencies,
+		retrieval: retrievalService, procedures: storesurreal.NewLifecycleRepository(db), trust: storesurreal.NewOutcomeRepository(db), quarantine: storesurreal.NewLifecycleRepository(db), contracts: storesurreal.NewToolContractRepository(db), readiness: readiness, close: closeDependencies,
 	}, nil
 }
 

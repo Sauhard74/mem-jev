@@ -103,6 +103,28 @@ curl --fail-with-body --silent --show-error \
 
 Explanation is tenant-scoped and returns recorded candidates, gates, score components, degradation state, and composition facts without replaying provider calls.
 
+## Describe procedures
+
+```bash
+curl -sS -X POST \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MEMJEV_TOKEN" \
+  --data '{"procedureVersionIds":["PROCEDURE_VERSION_ID"]}' \
+  "$MEMJEV_URL/memjev.v1.ProcedureService/DescribeProcedures"
+```
+
+Read-only and limited to the caller's scope (the `retrieval:read` scope and recall consent). It takes 1 to 10 distinct procedure version ids and returns, for each one in the caller's scope, its lifecycle (quarantined and retired are flags), plan steps (tool names only), causal and associated success and failure counts, unsafe count, the 95% Wilson lower bound on causal successes (parts per million, under the default lifecycle policy), the latest causal success and latest failure, and provenance (`trust`). Each procedure is read at its latest projection epoch. Ids outside the caller's scope, or whose procedure was learned in a residency region other than the caller's, are left out exactly like ids that never existed. A tool name or non-empty tool version outside `[A-Za-z0-9._:/-]{1,128}` is returned as `opaque_` and 12 hex characters of its SHA-256, here and in retrieval plans.
+
+## Trace trust
+
+A trace may name its trust as one environment field, `{"name":"trust","stringValue":"clean"|"tainted"}`. memJev removes the field before the trace is canonicalised, so it never changes the trace hash, a procedure's identity, or what a later retrieval must match. Any other value, a second `trust` field, or `trust` inside an event is refused. memJev keeps the trust on the trace:
+
+- a tainted trace is stored but never synthesised into a procedure, and outcomes recorded on it never earn credit (`tainted_trace`);
+- a resend that says `tainted`, including a replay with the same idempotency key, marks an already stored trace tainted, every procedure it already taught loses `clean` provenance, and credit that outcomes on the trace already earned becomes `unattributable` (`tainted_trace`), so it no longer counts in `DescribeProcedures` or lifecycle evaluation (the worker's next lifecycle pass re-decides each procedure, and a trial procedure left with fewer causal samples than trial requires because of credit revoked since it entered trial returns to candidate, while credit that merely expires leaves it in trial; this pass runs only while `MEMJEV_LIFECYCLE_AUTO_PROMOTE` is on, or when an operator runs `admin evaluate-lifecycle`; without either, nothing re-decides a procedure after its credit is revoked); nothing ever marks a tainted trace clean;
+- a procedure's provenance is `clean` only while every trace that taught it was clean; `Retrieve` candidates and `DescribeProcedures` return it as `PROCEDURE_TRUST_CLEAN` or `PROCEDURE_TRUST_UNKNOWN`.
+
+With `MEMJEV_REQUIRE_TRUST_FOR_PROMOTION=true` (API; default `false`), outcomes on traces that carry no trust earn no credit either (`untrusted_trace`), so only clean traces can promote a procedure.
+
 ## Stop the local stack
 
 ```sh
