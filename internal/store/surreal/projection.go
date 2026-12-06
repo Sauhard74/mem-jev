@@ -86,6 +86,9 @@ func (r *ProjectionRepository) publishOnce(ctx context.Context, value projection
 		_ = tx.Cancel(ctx)
 		return projection.PublishReceipt{ManifestID: value.Manifest.ID, ProcedureID: value.Family.ID, ProcedureVersionID: value.Version.ID, Disposition: projection.DispositionDuplicate}, nil
 	}
+	if err := holdCleanSource(ctx, tx, value.TenantID, value.Manifest.TraceID); err != nil {
+		return projection.PublishReceipt{}, err
+	}
 	receipt := projection.PublishReceipt{ManifestID: value.Manifest.ID, ProcedureID: value.Family.ID, ProcedureVersionID: value.Version.ID, Disposition: projection.DispositionPublished}
 	if value.Manifest.Status == "abstained" {
 		if err := createManifest(ctx, tx, value); err != nil {
@@ -125,7 +128,7 @@ func (r *ProjectionRepository) publishOnce(ctx context.Context, value projection
 			return projection.PublishReceipt{}, projection.ErrProjectionConflict
 		}
 	} else {
-		if err := createRecord(ctx, tx, versionID, map[string]any{
+		versionRecord := map[string]any{
 			"tenant_id": string(value.TenantID), "procedure_version_id": value.Version.ID, "procedure_id": value.Family.ID,
 			"graph_hash": value.Version.GraphHash, "environment_scope_hash": value.Version.EnvironmentScopeHash,
 			"policy_version": value.Version.PolicyVersion, "goal_predicates": value.GoalPredicates,
@@ -133,7 +136,11 @@ func (r *ProjectionRepository) publishOnce(ctx context.Context, value projection
 			"observed_end_to_end": value.Version.ObservedEndToEnd, "opaque_step_count": 0,
 			"verified_success_count": 0, "unsafe_outcome_count": 0, "last_evidence_at": value.CreatedAt,
 			"created_at": value.CreatedAt, "schema_version": "procedure.v1", "content_hash": value.Version.ContentHash,
-		}); err != nil {
+		}
+		if value.RetrievalDocument.Trust == domain.TrustClean {
+			versionRecord["trust"] = string(domain.TrustClean)
+		}
+		if err := createRecord(ctx, tx, versionID, versionRecord); err != nil {
 			return projection.PublishReceipt{}, err
 		}
 		if err := createProjectionGraph(ctx, tx, value, versionID); err != nil {
@@ -172,8 +179,19 @@ func (r *ProjectionRepository) publishOnce(ctx context.Context, value projection
 	if !versionNew {
 		// Learning the same procedure again adds evidence; it must not reset
 		// a lifecycle decision (for example trial back to candidate).
-		if current, _, currentErr := currentLifecycleDocument(ctx, tx, value.TenantID, value.Version.ID); currentErr == nil && current.Lifecycle != document.Lifecycle {
+		current, _, currentErr := currentLifecycleDocument(ctx, tx, value.TenantID, value.Version.ID)
+		if currentErr == nil && current.Lifecycle != document.Lifecycle {
 			if document, err = retrieval.ReviseLifecycle(document, current.Lifecycle, uint64(verifiedCount), uint64(unsafeCount), value.CreatedAt, current.ValidationPolicyVersion); err != nil {
+				return projection.PublishReceipt{}, err
+			}
+		}
+		if document.Trust == domain.TrustClean && (currentErr != nil || current.Trust != domain.TrustClean || !versionTrusted(ctx, tx, versionID)) {
+			if document, err = retrieval.ReviseTrust(document, domain.TrustUnknown); err != nil {
+				return projection.PublishReceipt{}, err
+			}
+		}
+		if document.Trust != domain.TrustClean {
+			if _, err := surrealdb.Query[any](ctx, tx, `UPDATE $id SET trust = NONE`, map[string]any{"id": versionID}); err != nil {
 				return projection.PublishReceipt{}, err
 			}
 		}
@@ -771,4 +789,38 @@ func (r *ProjectionRepository) Canonical(ctx context.Context, tenantID domain.Te
 		return nil, projection.ErrProjectionNotFound
 	}
 	return []byte((*results)[0].Result[0].CanonicalProjection), nil
+}
+
+func versionTrusted(ctx context.Context, tx *surrealdb.Transaction, id models.RecordID) bool {
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, tx, `SELECT trust FROM $id`, map[string]any{"id": id})
+	if err != nil || rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Trust == nil {
+		return false
+	}
+	return *(*rows)[0].Result[0].Trust == string(domain.TrustClean)
+}
+
+func holdCleanSource(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID) error {
+	trust, err := holdTraceTrust(ctx, tx, tenantID, traceID)
+	if err != nil {
+		return err
+	}
+	if trust == domain.TrustTainted {
+		return projection.ErrTaintedTrace
+	}
+	return nil
+}
+
+func holdTraceTrust(ctx context.Context, tx *surrealdb.Transaction, tenantID domain.TenantID, traceID domain.TraceID) (domain.Trust, error) {
+	rows, err := surrealdb.Query[[]struct {
+		Trust *string `json:"trust"`
+	}](ctx, tx, `UPDATE trace_run SET trust_fence = (trust_fence ?? 0) + 1 WHERE tenant_id = $tenant_id AND trace_id = $trace_id RETURN trust`, map[string]any{"tenant_id": string(tenantID), "trace_id": string(traceID)})
+	if err != nil {
+		return domain.TrustUnknown, err
+	}
+	if rows == nil || len(*rows) == 0 || len((*rows)[0].Result) == 0 || (*rows)[0].Result[0].Trust == nil {
+		return domain.TrustUnknown, nil
+	}
+	return domain.StoredTrust(*(*rows)[0].Result[0].Trust), nil
 }

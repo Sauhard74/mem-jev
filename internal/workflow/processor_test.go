@@ -167,6 +167,11 @@ func TestInferFailedBranchesScopesEveryFailureToExactEnvironmentToolAndResources
 
 func testProcessor(t *testing.T, withOutcome bool) (*Processor, *storememory.ProjectionRepository, StartRequest) {
 	t.Helper()
+	return testProcessorWithTrust(t, withOutcome, domain.TrustUnknown)
+}
+
+func testProcessorWithTrust(t *testing.T, withOutcome bool, trust domain.Trust) (*Processor, *storememory.ProjectionRepository, StartRequest) {
+	t.Helper()
 	tenantID := domain.TenantID("tenant-a")
 	traceID := domain.TraceID("tr_" + strings.Repeat("a", 64))
 	outcomeID := domain.OutcomeID("out_" + strings.Repeat("b", 64))
@@ -179,7 +184,7 @@ func testProcessor(t *testing.T, withOutcome bool) (*Processor, *storememory.Pro
 			Fields: []domain.CanonicalField{{Name: "path", Value: "output.txt"}}, Result: &domain.CanonicalResult{State: "TOOL_RESULT_STATE_SUCCESS"},
 		}},
 	}
-	source := LoadedSource{SchemaVersion: "loaded-source.v1", Batch: batch, ArchiveHash: batch.Hash}
+	source := LoadedSource{SchemaVersion: "loaded-source.v1", Batch: batch, ArchiveHash: batch.Hash, Trust: trust}
 	jobType := store.OutboxJobSynthesizeTrace
 	if withOutcome {
 		jobType = store.OutboxJobSynthesizeOutcome

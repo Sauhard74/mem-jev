@@ -122,6 +122,7 @@ type SelectedCandidate struct {
 	Lifecycle        string
 	ObservedEndToEnd bool
 	AdvisoryOnly     bool
+	Trust            domain.Trust
 }
 
 type ServiceResponse struct {
@@ -340,14 +341,14 @@ func (s *Service) Retrieve(ctx context.Context, request ServiceRequest) (Service
 			onlyAdvisory = false
 		}
 		if decision.AdvisoryOnly {
-			responseCandidates = append(responseCandidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd, AdvisoryOnly: true})
+			responseCandidates = append(responseCandidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd, Trust: document.Trust, AdvisoryOnly: true})
 			continue
 		}
 		if item.FinalScore < s.config.MinimumScore || len(selectedIDs) >= int(s.config.MaximumSelections) {
 			continue
 		}
 		selectedIDs = append(selectedIDs, item.VersionID)
-		responseCandidates = append(responseCandidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd})
+		responseCandidates = append(responseCandidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd, Trust: document.Trust})
 	}
 	if len(selectedIDs) == 0 && onlyAdvisory && s.config.UnpromotedPlans && s.config.Steps != nil {
 		// No promoted procedure is eligible: hand out the best unpromoted one
@@ -485,7 +486,7 @@ func (s *Service) responseFromRun(ctx context.Context, run Run) (ServiceResponse
 		if !ok {
 			return ServiceResponse{}, &ServiceError{Code: "candidate_snapshot_missing", RunID: run.ID, Err: ErrServiceUnavailable}
 		}
-		response.Candidates = append(response.Candidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd, AdvisoryOnly: gateByID[item.VersionID].AdvisoryOnly})
+		response.Candidates = append(response.Candidates, SelectedCandidate{VersionID: item.VersionID, ProcedureID: document.ProcedureID, FinalScore: item.FinalScore, Rank: item.Rank, Lifecycle: document.Lifecycle, ObservedEndToEnd: document.ObservedEndToEnd, Trust: document.Trust, AdvisoryOnly: gateByID[item.VersionID].AdvisoryOnly})
 	}
 	if run.Disposition != RunSelected {
 		return response, nil

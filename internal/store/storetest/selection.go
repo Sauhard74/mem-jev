@@ -23,6 +23,11 @@ func SelectionDraft(t TestingT, tenant domain.TenantID, queryByte byte) selectio
 // SelectionDraftWithGoal is SelectionDraft with the plan's goal predicate.
 func SelectionDraftWithGoal(t TestingT, tenant domain.TenantID, queryByte byte, goal string) selection.Draft {
 	t.Helper()
+	return SelectionDraftForVersion(t, tenant, queryByte, goal, "pv_selection")
+}
+
+func SelectionDraftForVersion(t TestingT, tenant domain.TenantID, queryByte byte, goal, versionID string) selection.Draft {
+	t.Helper()
 	procedureInterface, err := retrieval.NewProcedureInterface(nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +41,7 @@ func SelectionDraftWithGoal(t TestingT, tenant domain.TenantID, queryByte byte, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	plannerCandidate := composition.PlannerCandidate{VersionID: "pv_selection", Interface: procedureInterface, Lifecycle: "active", Seed: true, Eligible: true, PolicyManifestID: "policy_selection", GoalPredicateIDs: []string{goal}, EvidenceStrength: 100, ObservedEndToEnd: true, RiskCost: 1, ToolCost: 1}
+	plannerCandidate := composition.PlannerCandidate{VersionID: versionID, Interface: procedureInterface, Lifecycle: "active", Seed: true, Eligible: true, PolicyManifestID: "policy_selection", GoalPredicateIDs: []string{goal}, EvidenceStrength: 100, ObservedEndToEnd: true, RiskCost: 1, ToolCost: 1}
 	plannerCandidate.PlanningFactsHash, err = composition.BuildPlanningFactsHash(composition.PlanningFacts{ProcedureVersionID: plannerCandidate.VersionID, InterfaceHash: procedureInterface.ContentHash, Lifecycle: plannerCandidate.Lifecycle, PolicyManifestID: plannerCandidate.PolicyManifestID, GoalPredicateIDs: plannerCandidate.GoalPredicateIDs, EvidenceStrength: plannerCandidate.EvidenceStrength, ObservedEndToEnd: plannerCandidate.ObservedEndToEnd, RiskCost: plannerCandidate.RiskCost, ToolCost: plannerCandidate.ToolCost})
 	if err != nil {
 		t.Fatal(err)

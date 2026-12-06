@@ -38,7 +38,7 @@ var allowedVariables = map[string]struct{}{
 	"MEMJEV_RETRIEVAL_EXACT_MANIFEST_ID": {}, "MEMJEV_RETRIEVAL_LEXICAL_MANIFEST_ID": {}, "MEMJEV_RETRIEVAL_FACET_MANIFEST_ID": {}, "MEMJEV_RETRIEVAL_GRAPH_MANIFEST_ID": {},
 	"MEMJEV_RETRIEVAL_VECTOR_CONFIG_FILE": {}, "MEMJEV_EMBEDDING_PROVIDER_ENDPOINT": {}, "MEMJEV_EMBEDDING_PROVIDER_TOKEN_FILE": {},
 	"MEMJEV_RETRIEVAL_AUTO_ACTIVATE": {}, "MEMJEV_RETRIEVAL_DEFAULT_REGIONS": {}, "MEMJEV_PROCEDURE_REGION": {},
-	"MEMJEV_RETRIEVAL_UNPROMOTED_PLANS": {}, "MEMJEV_LIFECYCLE_AUTO_PROMOTE": {}, "MEMJEV_LIFECYCLE_INTERVAL": {},
+	"MEMJEV_RETRIEVAL_UNPROMOTED_PLANS": {}, "MEMJEV_LIFECYCLE_AUTO_PROMOTE": {}, "MEMJEV_REQUIRE_TRUST_FOR_PROMOTION": {}, "MEMJEV_LIFECYCLE_INTERVAL": {},
 	"MEMJEV_JEV_ENABLED": {}, "MEMJEV_JEV_MODEL": {}, "MEMJEV_JEV_API_KEY_FILE": {}, "MEMJEV_JEV_TIMEOUT": {},
 	"MEMJEV_JEV_MAX_REQUEST_BYTES": {}, "MEMJEV_JEV_MAX_RESPONSE_BYTES": {}, "MEMJEV_JEV_REUSE_DURATION": {}, "MEMJEV_JEV_MINIMUM_REMAINING": {},
 	"MEMJEV_JEV_MAX_CONCURRENT": {}, "MEMJEV_JEV_GLOBAL_TOKEN_RATE": {}, "MEMJEV_JEV_GLOBAL_TOKEN_BURST": {},
@@ -47,21 +47,22 @@ var allowedVariables = map[string]struct{}{
 }
 
 type Config struct {
-	ListenAddress   string
-	ShutdownTimeout time.Duration
-	RequestTimeout  time.Duration
-	Environment     string
-	AdapterMode     string
-	CredentialsFile string
-	TenantMetrics   bool
-	Surreal         SurrealConfig
-	Archive         ArchiveConfig
-	Temporal        TemporalConfig
-	Worker          WorkerConfig
-	Retrieval       RetrievalConfig
-	Jev             JevConfig
-	OTLPEndpoint    string
-	Build           BuildConfig
+	ListenAddress            string
+	ShutdownTimeout          time.Duration
+	RequestTimeout           time.Duration
+	Environment              string
+	AdapterMode              string
+	CredentialsFile          string
+	TenantMetrics            bool
+	Surreal                  SurrealConfig
+	Archive                  ArchiveConfig
+	Temporal                 TemporalConfig
+	Worker                   WorkerConfig
+	RequireTrustForPromotion bool
+	Retrieval                RetrievalConfig
+	Jev                      JevConfig
+	OTLPEndpoint             string
+	Build                    BuildConfig
 }
 
 type SurrealConfig struct {
@@ -271,6 +272,13 @@ func load() (Config, error) {
 			}
 			*item.target = parsed
 		}
+	}
+	if raw := os.Getenv("MEMJEV_REQUIRE_TRUST_FOR_PROMOTION"); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			return Config{}, fieldError("MEMJEV_REQUIRE_TRUST_FOR_PROMOTION")
+		}
+		config.RequireTrustForPromotion = parsed
 	}
 	config.Worker.LifecycleInterval = 30 * time.Second
 	if raw := os.Getenv("MEMJEV_LIFECYCLE_INTERVAL"); raw != "" {

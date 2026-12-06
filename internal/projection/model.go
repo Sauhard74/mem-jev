@@ -42,6 +42,7 @@ type ServingMetadata struct {
 	VerificationStrength     uint8
 	LearnedWithRecallConsent bool
 	ResidencyRegion          string
+	Trust                    domain.Trust
 }
 
 type Family struct {
@@ -199,7 +200,7 @@ func Build(request BuildRequest) (Projection, error) {
 			ValidatedAt: request.CreatedAt, ValidationPolicyVersion: version.PolicyVersion,
 			LearnedWithRecallConsent: request.Serving.LearnedWithRecallConsent,
 			ResidencyRegion:          request.Serving.ResidencyRegion, RiskClass: request.Serving.RiskClass,
-			Interface: &procedureInterface,
+			Interface: &procedureInterface, Trust: request.Serving.Trust,
 		})
 		if err != nil {
 			return Projection{}, err

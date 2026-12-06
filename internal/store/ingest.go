@@ -36,6 +36,7 @@ type CommitIngestRequest struct {
 	IdempotencyKeyHash string
 	Batch              domain.CanonicalBatch
 	Archive            archive.Object
+	Trust              domain.Trust
 }
 
 type IngestReceipt struct {
